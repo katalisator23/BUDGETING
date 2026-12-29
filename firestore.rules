@@ -1,0 +1,143 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAccount(data) {
+      return data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.kind in ['KAS', 'INVESTASI'] &&
+             data.openingBalance is int &&
+             data.openingBalance >= -9999999999999 &&
+             data.openingBalance <= 9999999999999;
+    }
+
+    function isValidTransaction(data) {
+      return data.userId == request.auth.uid &&
+             data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.txType in ['INCOME', 'EXPENSE', 'TRANSFER'] &&
+             data.amount is int && data.amount >= 0 && data.amount <= 9999999999999 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.note is string && data.note.size() <= 300 &&
+             data.accountId is string && isValidId(data.accountId) &&
+             (!('toAccountId' in data) || data.toAccountId == null || isValidId(data.toAccountId));
+    }
+
+    function isValidGoal(data) {
+      return data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.target is int && data.target >= 0 && data.target <= 9999999999999 &&
+             data.saved is int && data.saved >= 0 && data.saved <= 9999999999999;
+    }
+
+    function isValidDebt(data) {
+      return data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.balance is int && data.balance >= 0 && data.balance <= 9999999999999 &&
+             data.monthlyDue is int && data.monthlyDue >= 0 && data.monthlyDue <= 9999999999999;
+    }
+
+    match /users/{userId}/accounts/{accountId} {
+      allow get: if isOwner(userId) && isValidId(accountId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(accountId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'kind', 'openingBalance', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'kind', 'openingBalance', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidAccount(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(accountId) &&
+                       isValidAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'openingBalance', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(accountId);
+    }
+
+    match /users/{userId}/transactions/{txId} {
+      allow get: if isOwner(userId) && isValidId(txId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(txId) &&
+                       incoming().keys().hasAll(['userId', 'date', 'txType', 'amount', 'category', 'note', 'accountId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'date', 'txType', 'amount', 'category', 'note', 'accountId', 'toAccountId', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidTransaction(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(txId) &&
+                       isValidTransaction(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['date', 'txType', 'amount', 'category', 'note', 'accountId', 'toAccountId', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(txId);
+    }
+
+    match /users/{userId}/goals/{goalId} {
+      allow get: if isOwner(userId) && isValidId(goalId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(goalId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'target', 'saved', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'target', 'saved', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidGoal(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(goalId) &&
+                       isValidGoal(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'target', 'saved', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(goalId);
+    }
+
+    match /users/{userId}/debts/{debtId} {
+      allow get: if isOwner(userId) && isValidId(debtId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(debtId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'balance', 'monthlyDue', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'balance', 'monthlyDue', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidDebt(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(debtId) &&
+                       isValidDebt(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'balance', 'monthlyDue', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(debtId);
+    }
+  }
+}

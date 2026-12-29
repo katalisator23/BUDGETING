@@ -1,0 +1,82 @@
+{
+  "entities": {
+    "Account": {
+      "title": "Account",
+      "description": "User wallet, bank, or investment account synced between Android and Web PWA.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Account display name (1-100 chars)." },
+        "kind": { "type": "string", "enum": ["KAS", "INVESTASI"], "description": "Account classification." },
+        "openingBalance": { "type": "integer", "description": "Initial balance in whole IDR." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "name", "kind", "openingBalance", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Personal finance income, expense, or transfer record synced offline-first.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "date": { "type": "string", "description": "ISO date YYYY-MM-DD." },
+        "txType": { "type": "string", "enum": ["INCOME", "EXPENSE", "TRANSFER"], "description": "Transaction direction." },
+        "amount": { "type": "integer", "description": "Whole IDR integer amount." },
+        "category": { "type": "string", "description": "Category label (1-80 chars)." },
+        "note": { "type": "string", "description": "Description or memo (0-300 chars)." },
+        "accountId": { "type": "string", "description": "Source or receiving account ID." },
+        "toAccountId": { "type": "string", "description": "Optional destination account ID for transfers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "date", "txType", "amount", "category", "note", "accountId", "createdAt", "updatedAt"]
+    },
+    "Goal": {
+      "title": "Goal",
+      "description": "Savings target with progress tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Goal name (1-100 chars)." },
+        "target": { "type": "integer", "description": "Target amount in whole IDR." },
+        "saved": { "type": "integer", "description": "Saved amount in whole IDR." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "name", "target", "saved", "createdAt", "updatedAt"]
+    },
+    "Debt": {
+      "title": "Debt",
+      "description": "Liability or installment obligation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Debt label (1-100 chars)." },
+        "balance": { "type": "integer", "description": "Remaining principal in whole IDR." },
+        "monthlyDue": { "type": "integer", "description": "Monthly installment in whole IDR." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "name", "balance", "monthlyDue", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "User-isolated accounts and investment portfolios."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User-isolated financial transactions synced between Android and Web PWA."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/Goal" },
+      "description": "User-isolated savings goals."
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/Debt" },
+      "description": "User-isolated debts and liabilities."
+    }
+  }
+}

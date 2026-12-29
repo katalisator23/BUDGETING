@@ -278,6 +278,21 @@
   let txFilterType = 'ALL';
   let txSearch = '';
   let deferredInstallPrompt = null;
+  let cloudStatus = {
+    signedIn: false,
+    email: '',
+    online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    syncing: false,
+    pendingCount: 0,
+    lastSyncTime: null,
+    lastError: null
+  };
+
+  function queueCloud(op) {
+    if (window.NeracaKuCloud && typeof window.NeracaKuCloud.enqueue === 'function') {
+      window.NeracaKuCloud.enqueue(op);
+    }
+  }
 
   const VIEW_TITLES = {
     analytics: 'Analitik',
@@ -352,8 +367,18 @@
   }
 
   function updateSyncLabel() {
-    const online = navigator.onLine;
-    const label = online ? 'Lokal • Tersimpan' : 'Offline • Tersimpan';
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const pending = cloudStatus.pendingCount || 0;
+    let label = online ? 'Lokal • Tersimpan' : 'Lokal • Offline';
+    if (cloudStatus.signedIn) {
+      if (cloudStatus.syncing) label = 'Menyinkronkan...';
+      else if (!online) label = pending > 0 ? `Offline • ${pending} tertunda` : 'Offline • Tersimpan';
+      else if (pending > 0) label = `${pending} tertunda • Online`;
+      else if (cloudStatus.lastSyncTime) label = `Tersinkron ${cloudStatus.lastSyncTime}`;
+      else label = 'Cloud • Terhubung';
+    } else if (!online) {
+      label = pending > 0 ? `Offline • ${pending} tertunda` : 'Lokal • Offline';
+    }
     const el1 = document.getElementById('syncStatus');
     const el2 = document.getElementById('sidebarSyncStatus');
     if (el1) el1.textContent = label;
@@ -849,14 +874,54 @@
   }
 
   function renderSettings() {
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const pending = cloudStatus.pendingCount || 0;
+    const syncStateText = cloudStatus.signedIn
+      ? (cloudStatus.syncing
+          ? 'Sedang menyinkronkan ke Firebase Firestore...'
+          : (!online
+              ? `Offline — ${pending} perubahan tersimpan lokal dan akan otomatis terkirim saat internet aktif.`
+              : (pending > 0
+                  ? `${pending} perubahan menunggu dikirim ke cloud.`
+                  : (cloudStatus.lastSyncTime
+                      ? `Tersinkron otomatis pukul ${cloudStatus.lastSyncTime}.`
+                      : 'Terhubung ke Firebase Firestore.'))))
+      : 'Masuk dengan akun Google agar data lokal Anda otomatis tersinkron ke HP Android & perangkat lain.';
+    const errorHtml = cloudStatus.lastError
+      ? `<div class="banner-warn" style="margin-top:10px"><span>${esc(cloudStatus.lastError)}</span></div>`
+      : '';
+    const cloudCardHtml = `
+      <section class="card">
+        <div class="row-between">
+          <h2 class="section-title" style="margin:0">Sinkronisasi Cloud (Firestore)</h2>
+          <span class="status-pill ${cloudStatus.signedIn ? (online ? 'status-sehat' : 'status-waspada') : 'status-waspada'}">
+            ${cloudStatus.signedIn ? (online ? 'Aktif' : 'Offline') : 'Lokal'}
+          </span>
+        </div>
+        <p class="muted" style="margin:8px 0 4px">
+          ${cloudStatus.signedIn ? `Akun: <strong>${esc(cloudStatus.email || 'Akun Google')}</strong>` : 'Mode offline-first: semua perubahan tetap tersimpan di perangkat meski tanpa internet.'}
+        </p>
+        <p class="muted" style="margin:0 0 12px">${esc(syncStateText)}</p>
+        <div class="row-gap">
+          ${cloudStatus.signedIn
+            ? `<button class="btn btn-lime" id="btnCloudSyncNow" type="button" ${cloudStatus.syncing ? 'disabled' : ''}>${cloudStatus.syncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}</button>
+               <button class="btn btn-surface" id="btnCloudSignOut" type="button">Keluar Akun</button>`
+            : `<button class="btn btn-lime" id="btnCloudSignIn" type="button">Masuk dengan Google</button>`}
+        </div>
+        ${errorHtml}
+      </section>
+    `;
+
     return `
+      ${cloudCardHtml}
+
       <section class="card">
         <h2 class="section-title" style="margin-top:0">Pasang di HP Android &amp; Windows</h2>
         <p class="muted" style="margin:6px 0 12px">
-          NeracaKu Web berjalan penuh secara <strong>offline</strong> dan menyimpan data langsung di perangkat ini (tanpa akun &amp; tanpa server).
+          NeracaKu Web berjalan penuh secara <strong>offline-first</strong>: data langsung disimpan lokal dan disinkronkan ulang ke cloud saat internet tersedia.
         </p>
         <div class="row-gap">
-          <button class="btn btn-lime" id="settingsInstallBtn" type="button">${SVG.plus} Instal ke Layar Utama / Desktop</button>
+          <button class="btn btn-surface" id="settingsInstallBtn" type="button">${SVG.plus} Instal ke Layar Utama / Desktop</button>
         </div>
         <ul class="muted" style="margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px">
           <li><strong>Android (Chrome):</strong> ketuk ikon menu ⋮ → <em>Tambahkan ke layar utama / Instal aplikasi</em>.</li>
@@ -927,6 +992,39 @@
     const settingsInstallBtn = document.getElementById('settingsInstallBtn');
     if (settingsInstallBtn) {
       settingsInstallBtn.addEventListener('click', triggerInstallPrompt);
+    }
+
+    const signInBtn = document.getElementById('btnCloudSignIn');
+    if (signInBtn) {
+      signInBtn.addEventListener('click', async () => {
+        if (!window.NeracaKuCloud) return showToast('Modul cloud belum siap');
+        try {
+          await window.NeracaKuCloud.signInWithGoogle();
+          showToast('Berhasil masuk ke Google');
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Gagal masuk dengan Google');
+        }
+      });
+    }
+
+    const syncNowBtn = document.getElementById('btnCloudSyncNow');
+    if (syncNowBtn) {
+      syncNowBtn.addEventListener('click', async () => {
+        if (!window.NeracaKuCloud) return;
+        const res = await window.NeracaKuCloud.pushFullLocalState(state);
+        if (!navigator.onLine) showToast('Offline — perubahan masuk antrean lokal');
+        else if (res && res.ok) showToast(`Sinkronisasi selesai (${res.synced || 0} data)`);
+        else showToast('Sebagian data tertunda, akan dicoba lagi');
+      });
+    }
+
+    const signOutBtn = document.getElementById('btnCloudSignOut');
+    if (signOutBtn) {
+      signOutBtn.addEventListener('click', async () => {
+        if (!window.NeracaKuCloud) return;
+        await window.NeracaKuCloud.signOut();
+        showToast('Keluar dari akun cloud');
+      });
     }
   }
 
@@ -1043,20 +1141,19 @@
         const category = pickedType === 'TRANSFER' ? 'Transfer' : sheet.querySelector('#txCategory').value;
         const note = sheet.querySelector('#txNote').value.trim() || category;
 
+        const newTx = { id: uid('tx'), date, type: pickedType, amount, category, note, accountId, toAccountId };
         const next = {
           ...state,
           isDemo: false,
-          transactions: [
-            { id: uid('tx'), date, type: pickedType, amount, category, note, accountId, toAccountId },
-            ...state.transactions
-          ]
+          transactions: [newTx, ...state.transactions]
         };
         selectedMonth = date.slice(0, 7);
         selectedChartMonth = selectedMonth;
         saveState(next);
+        queueCloud({ collection: 'transactions', id: newTx.id, action: 'upsert', data: newTx });
         closeModal();
         render();
-        showToast('Transaksi tersimpan');
+        showToast(navigator.onLine && cloudStatus.signedIn ? 'Transaksi tersimpan & disinkronkan' : 'Transaksi tersimpan lokal');
       });
     });
   }
@@ -1153,7 +1250,9 @@
         const target = parseAmountId(sheet.querySelector('#gTarget').value);
         const saved = parseAmountId(sheet.querySelector('#gSaved').value);
         if (!name || target <= 0) return showToast('Nama dan target wajib diisi');
-        saveState({ ...state, isDemo: false, goals: [...state.goals, { id: uid('goal'), name, target, saved }] });
+        const newGoal = { id: uid('goal'), name, target, saved };
+        saveState({ ...state, isDemo: false, goals: [...state.goals, newGoal] });
+        queueCloud({ collection: 'goals', id: newGoal.id, action: 'upsert', data: newGoal });
         closeModal(); render(); showToast('Target ditambahkan');
       });
     });
@@ -1180,7 +1279,9 @@
         const amt = parseAmountId(sheet.querySelector('#topupAmt').value);
         if (amt <= 0) return showToast('Nominal harus > Rp0');
         const goals = state.goals.map((g) => g.id === goalId ? { ...g, saved: g.saved + amt } : g);
+        const updatedGoal = goals.find((g) => g.id === goalId);
         saveState({ ...state, isDemo: false, goals });
+        if (updatedGoal) queueCloud({ collection: 'goals', id: updatedGoal.id, action: 'upsert', data: updatedGoal });
         closeModal(); render(); showToast('Setoran tercatat');
       });
     });
@@ -1217,7 +1318,9 @@
         const kind = sheet.querySelector('#aKind').value;
         const openingBalance = parseAmountId(sheet.querySelector('#aBal').value);
         if (!name) return showToast('Nama akun wajib diisi');
-        saveState({ ...state, isDemo: false, accounts: [...state.accounts, { id: uid('acc'), name, kind, openingBalance }] });
+        const newAcc = { id: uid('acc'), name, kind, openingBalance };
+        saveState({ ...state, isDemo: false, accounts: [...state.accounts, newAcc] });
+        queueCloud({ collection: 'accounts', id: newAcc.id, action: 'upsert', data: newAcc });
         closeModal(); render(); showToast('Akun ditambahkan');
       });
     });
@@ -1251,7 +1354,9 @@
         const balance = parseAmountId(sheet.querySelector('#dBal').value);
         const monthlyDue = parseAmountId(sheet.querySelector('#dDue').value);
         if (!name || balance <= 0) return showToast('Nama dan sisa pokok wajib diisi');
-        saveState({ ...state, isDemo: false, debts: [...state.debts, { id: uid('debt'), name, balance, monthlyDue }] });
+        const newDebt = { id: uid('debt'), name, balance, monthlyDue };
+        saveState({ ...state, isDemo: false, debts: [...state.debts, newDebt] });
+        queueCloud({ collection: 'debts', id: newDebt.id, action: 'upsert', data: newDebt });
         closeModal(); render(); showToast('Kewajiban ditambahkan');
       });
     });
@@ -1303,6 +1408,9 @@
         const parsed = JSON.parse(String(reader.result));
         if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) throw new Error();
         saveState(parsed);
+        if (cloudStatus.signedIn && window.NeracaKuCloud) {
+          window.NeracaKuCloud.pushFullLocalState(parsed);
+        }
         render();
         showToast('Backup berhasil dipulihkan');
       } catch (_) {
@@ -1364,7 +1472,15 @@
       if (act === 'export-json') return exportJson();
       if (act === 'export-csv') return exportCsv();
       if (act === 'load-demo') {
-        saveState(buildDemoState());
+        const prev = state;
+        const demo = buildDemoState();
+        saveState(demo);
+        if (cloudStatus.signedIn && window.NeracaKuCloud) {
+          ['accounts', 'goals', 'debts', 'transactions'].forEach((col) => {
+            (prev[col] || []).forEach((item) => queueCloud({ collection: col, id: item.id, action: 'delete' }));
+          });
+          window.NeracaKuCloud.pushFullLocalState(demo);
+        }
         selectedMonth = currentMonthKey();
         selectedChartMonth = selectedMonth;
         render();
@@ -1372,7 +1488,16 @@
       }
       if (act === 'clear-all') {
         if (confirm('Hapus semua transaksi, target, dan utang dari perangkat ini?')) {
-          saveState(buildEmptyState());
+          const prev = state;
+          const empty = buildEmptyState();
+          saveState(empty);
+          if (cloudStatus.signedIn && window.NeracaKuCloud) {
+            ['goals', 'debts', 'transactions'].forEach((col) => {
+              (prev[col] || []).forEach((item) => queueCloud({ collection: col, id: item.id, action: 'delete' }));
+            });
+            (prev.accounts || []).forEach((item) => queueCloud({ collection: 'accounts', id: item.id, action: 'delete' }));
+            (empty.accounts || []).forEach((item) => queueCloud({ collection: 'accounts', id: item.id, action: 'upsert', data: item }));
+          }
           render();
           showToast('Semua data dihapus');
         }
@@ -1410,6 +1535,7 @@
     if (delTxEl) {
       const id = delTxEl.getAttribute('data-del-tx');
       saveState({ ...state, transactions: state.transactions.filter((x) => x.id !== id) });
+      queueCloud({ collection: 'transactions', id, action: 'delete' });
       render();
       return showToast('Transaksi dihapus');
     }
@@ -1421,6 +1547,7 @@
     if (delGoalEl) {
       const id = delGoalEl.getAttribute('data-del-goal');
       saveState({ ...state, goals: state.goals.filter((g) => g.id !== id) });
+      queueCloud({ collection: 'goals', id, action: 'delete' });
       render();
       return showToast('Target dihapus');
     }
@@ -1429,6 +1556,7 @@
     if (delDebtEl) {
       const id = delDebtEl.getAttribute('data-del-debt');
       saveState({ ...state, debts: state.debts.filter((d) => d.id !== id) });
+      queueCloud({ collection: 'debts', id, action: 'delete' });
       render();
       return showToast('Utang dihapus');
     }
@@ -1448,6 +1576,101 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  function normalizeRemoteDoc(colName, d) {
+    if (colName === 'accounts') {
+      return {
+        id: d.id,
+        name: String(d.name || 'Akun'),
+        kind: d.kind === 'INVESTASI' ? 'INVESTASI' : 'KAS',
+        openingBalance: Math.round(Number(d.openingBalance) || 0)
+      };
+    }
+    if (colName === 'transactions') {
+      return {
+        id: d.id,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : jakartaTodayIso(),
+        type: ['INCOME', 'EXPENSE', 'TRANSFER'].includes(d.txType || d.type) ? (d.txType || d.type) : 'EXPENSE',
+        amount: Math.max(0, Math.round(Number(d.amount) || 0)),
+        category: String(d.category || 'Lainnya'),
+        note: String(d.note || ''),
+        accountId: String(d.accountId || ''),
+        toAccountId: d.toAccountId ? String(d.toAccountId) : null
+      };
+    }
+    if (colName === 'goals') {
+      return {
+        id: d.id,
+        name: String(d.name || 'Target'),
+        target: Math.max(0, Math.round(Number(d.target) || 0)),
+        saved: Math.max(0, Math.round(Number(d.saved) || 0))
+      };
+    }
+    if (colName === 'debts') {
+      return {
+        id: d.id,
+        name: String(d.name || 'Utang'),
+        balance: Math.max(0, Math.round(Number(d.balance) || 0)),
+        monthlyDue: Math.max(0, Math.round(Number(d.monthlyDue) || 0))
+      };
+    }
+    return d;
+  }
+
+  function handleRemoteMerge(colName, items) {
+    if (!['accounts', 'transactions', 'goals', 'debts'].includes(colName)) return;
+    const pendingOps = (window.NeracaKuCloud && typeof window.NeracaKuCloud.getPendingOps === 'function')
+      ? window.NeracaKuCloud.getPendingOps().filter((op) => op.collection === colName)
+      : [];
+    const currentList = Array.isArray(state[colName]) ? state[colName] : [];
+
+    // Do not wipe local demo or pending offline data when remote collection is still empty
+    if (items.length === 0 && currentList.length > 0 && (state.isDemo || pendingOps.length > 0)) {
+      return;
+    }
+
+    const byId = new Map();
+    items.forEach((raw) => {
+      const doc = normalizeRemoteDoc(colName, raw);
+      byId.set(doc.id, doc);
+    });
+
+    // Preserve local unsynced pending edits/deletes on top of remote snapshot
+    pendingOps.forEach((op) => {
+      if (op.action === 'delete') {
+        byId.delete(op.id);
+      } else if (op.data) {
+        byId.set(op.id, normalizeRemoteDoc(colName, { id: op.id, ...op.data }));
+      }
+    });
+
+    let merged = Array.from(byId.values());
+    if (colName === 'transactions') {
+      merged.sort((a, b) => b.date.localeCompare(a.date));
+    }
+
+    const prevJson = JSON.stringify(currentList);
+    const nextJson = JSON.stringify(merged);
+    if (prevJson === nextJson && !state.isDemo) return;
+
+    saveState({
+      ...state,
+      isDemo: items.length > 0 ? false : state.isDemo,
+      [colName]: merged
+    });
+    render();
+  }
+
+  if (window.NeracaKuCloud && typeof window.NeracaKuCloud.init === 'function') {
+    window.NeracaKuCloud.init({
+      onStateChange(nextStatus) {
+        cloudStatus = { ...cloudStatus, ...nextStatus };
+        updateSyncLabel();
+        if (currentView === 'settings') render();
+      },
+      onRemoteMerge: handleRemoteMerge
     });
   }
 

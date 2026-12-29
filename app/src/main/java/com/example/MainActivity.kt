@@ -1,11 +1,15 @@
 package com.example
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,17 +26,29 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.configureAppCheck
+import com.example.data.remote.FirestoreSyncRepository
+import com.example.data.repository.FinanceRepository
 import com.example.ui.AppDestination
 import com.example.ui.MainViewModel
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.components.AiInsightSheet
 import com.example.ui.components.DesktopNavigationRail
 import com.example.ui.components.ExportPreviewDialog
@@ -58,10 +74,21 @@ import com.example.ui.theme.NeracaKuTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.TextPrimary
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth -> trySend(auth.currentUser) }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -74,14 +101,62 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             NeracaKuTheme {
-                NeracaKuApp(viewModel)
+                AppContent()
             }
         }
     }
 }
 
 @Composable
+private fun AppContent(auth: FirebaseAuth = Firebase.auth) {
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+    } else {
+        val uid = user.uid
+        val email = user.email.orEmpty()
+        key(uid) {
+            val viewModel: MainViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY])
+                        MainViewModel(
+                            repository = FinanceRepository(app),
+                            firestoreSync = FirestoreSyncRepository(app),
+                            currentUserId = uid,
+                            userEmail = email
+                        )
+                    }
+                }
+            )
+            NeracaKuApp(viewModel)
+        }
+    }
+}
+
+@Composable
 private fun NeracaKuApp(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    // Auto-sync queued offline changes whenever internet returns
+    DisposableEffect(context, viewModel) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                viewModel.onNetworkAvailable()
+            }
+        }
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm?.registerNetworkCallback(req, callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+
     val data by viewModel.dashboard.collectAsStateWithLifecycle()
     val dest by viewModel.destination.collectAsStateWithLifecycle()
     val showQuickAdd by viewModel.showQuickAdd.collectAsStateWithLifecycle()
@@ -225,6 +300,14 @@ private fun NeracaKuApp(viewModel: MainViewModel) {
                                         )
                                         is AppDestination.Settings -> SettingsScreen(
                                             data = data,
+                                            userEmail = viewModel.userEmail,
+                                            onSyncNow = { viewModel.syncNow(silent = false) },
+                                            onSignOut = {
+                                                signOutFromGoogle(
+                                                    credentialManager = credentialManager,
+                                                    scope = scope
+                                                )
+                                            },
                                             onSaveSettings = viewModel::saveSettings,
                                             onSetPin = viewModel::setPin,
                                             onAddRule = viewModel::addCategoryRule,

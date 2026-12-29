@@ -1,11 +1,15 @@
 package com.example.ui
 
-import android.app.Application
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiFinanceService
 import com.example.core.currentIsoDate
+import com.example.data.remote.FirestoreSyncRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.core.currentJakartaDate
 import com.example.core.currentJakartaYearMonth
 import com.example.core.formatMonthFullId
@@ -142,8 +146,12 @@ data class FinanceDashboardData(
     fun debtRemaining(debt: DebtEntity): Long = accountBalance(debt.liabilityAccountId).coerceAtLeast(0L)
 }
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-    val repository = FinanceRepository(application)
+class MainViewModel(
+    val repository: FinanceRepository,
+    private val firestoreSync: FirestoreSyncRepository,
+    val currentUserId: String,
+    val userEmail: String
+) : ViewModel() {
     private val aiService = AiFinanceService()
 
     private val _selectedMonth = MutableStateFlow(currentJakartaYearMonth())
@@ -244,7 +252,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureInitialized()
             _isInitialized.value = true
+            syncNow(silent = true)
         }
+        viewModelScope.launch {
+            try {
+                firestoreSync.observeTransactions(currentUserId).collect { remoteTxs ->
+                    Log.d("MainViewModel", "Firestore snapshot synced: ${remoteTxs.size} tx")
+                }
+            } catch (e: CancellationException) {
+                val fsError = generateSequence(e as Throwable) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null) throw e
+                Log.w("MainViewModel", "Firestore observer error: ${fsError.message}")
+            } catch (e: Exception) {
+                Log.w("MainViewModel", "Firestore observer paused: ${e.message}")
+            }
+        }
+    }
+
+    private fun currentTimeLabel(): String =
+        SimpleDateFormat("HH:mm", Locale.forLanguageTag("id-ID")).format(Date())
+
+    fun syncNow(silent: Boolean = false) {
+        viewModelScope.launch {
+            val currentSettings = dashboard.value.settings
+            runCatching {
+                repository.saveSettings(currentSettings.copy(syncLabel = "Menyinkronkan..."))
+                firestoreSync.flushPendingOfflineWrites()
+                val d = dashboard.value
+                d.accounts.filter { it.accountType == AccountType.ASSET }.take(25).forEach { acc ->
+                    val kind = if (acc.accountSubtype == AccountSubtype.INVESTMENT || acc.accountSubtype == AccountSubtype.FIXED) "INVESTASI" else "KAS"
+                    firestoreSync.upsertAccount(acc.id, acc.name, kind, 0L)
+                }
+                d.goals.take(25).forEach { g ->
+                    firestoreSync.upsertGoal(g.id, g.name, g.targetMinor, d.accountBalance(g.assetAccountId).coerceAtLeast(0L))
+                }
+                d.debts.take(25).forEach { debt ->
+                    val monthlyDue = d.schedules
+                        .firstOrNull { it.debtId == debt.id && it.paidEntryId == null }
+                        ?.let { it.principalMinor + it.interestMinor }
+                        ?: if (debt.tenorMonths > 0) debt.principalOriginalMinor / debt.tenorMonths else 0L
+                    firestoreSync.upsertDebt(debt.id, debt.name, d.debtRemaining(debt), monthlyDue)
+                }
+                d.entries.take(50).forEach { entry ->
+                    val lines = d.linesByEntryId[entry.id].orEmpty()
+                    val dr = lines.firstOrNull { it.direction == "DR" }
+                    val cr = lines.firstOrNull { it.direction == "CR" }
+                    if (dr != null && cr != null) {
+                        val drAcc = d.accountsById[dr.accountId]
+                        val crAcc = d.accountsById[cr.accountId]
+                        val txType = when {
+                            crAcc?.accountType == AccountType.INCOME -> "INCOME"
+                            drAcc?.accountType == AccountType.EXPENSE -> "EXPENSE"
+                            else -> "TRANSFER"
+                        }
+                        val primaryAcc = if (txType == "INCOME") dr.accountId else cr.accountId
+                        val toAcc = if (txType == "TRANSFER") dr.accountId else null
+                        val cat = if (txType == "INCOME") (crAcc?.name ?: "Pemasukan") else if (txType == "EXPENSE") (drAcc?.name ?: "Pengeluaran") else "Transfer"
+                        firestoreSync.upsertTransaction(
+                            id = entry.id,
+                            dateIso = entry.entryDate,
+                            txType = txType,
+                            amount = dr.amountIdrMinor,
+                            category = cat,
+                            note = entry.description,
+                            accountId = primaryAcc,
+                            toAccountId = toAcc
+                        )
+                    }
+                }
+                val flush = firestoreSync.flushPendingOfflineWrites()
+                val label = if (flush.isSuccess) "Tersinkron ${currentTimeLabel()}" else "Offline • Tersimpan Lokal"
+                repository.saveSettings(dashboard.value.settings.copy(syncLabel = label))
+                if (!silent) _message.value = if (flush.isSuccess) "Sinkronisasi Firestore berhasil" else "Offline — data aman lokal & akan sinkron otomatis"
+            }.onFailure {
+                repository.saveSettings(dashboard.value.settings.copy(syncLabel = "Offline • Tersimpan Lokal"))
+                if (!silent) _message.value = "Menyimpan lokal — akan sinkron ulang saat internet kembali"
+            }
+        }
+    }
+
+    fun onNetworkAvailable() {
+        syncNow(silent = true)
     }
 
     fun navigateTo(dest: AppDestination) {
@@ -319,7 +409,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repository.postSimpleTransaction(dateIso, description, drAccountId, crAccountId, amountMinor, goalId = goalId, debtId = debtId, importFingerprint = importFingerprint)
             _message.value = if (res.isSuccess) "Transaksi tersimpan (jurnal seimbang)" else res.exceptionOrNull()?.message
-            if (res.isSuccess) closeQuickAdd()
+            if (res.isSuccess) {
+                val entryId = res.getOrNull()
+                if (entryId != null) {
+                    val d = dashboard.value
+                    val drAcc = d.accountsById[drAccountId]
+                    val crAcc = d.accountsById[crAccountId]
+                    val txType = when {
+                        crAcc?.accountType == AccountType.INCOME -> "INCOME"
+                        drAcc?.accountType == AccountType.EXPENSE -> "EXPENSE"
+                        else -> "TRANSFER"
+                    }
+                    val primaryAcc = if (txType == "INCOME") drAccountId else crAccountId
+                    val toAcc = if (txType == "TRANSFER") drAccountId else null
+                    val cat = if (txType == "INCOME") (crAcc?.name ?: "Pemasukan") else if (txType == "EXPENSE") (drAcc?.name ?: "Pengeluaran") else "Transfer"
+                    firestoreSync.upsertTransaction(entryId, dateIso, txType, amountMinor, cat, description, primaryAcc, toAcc)
+                }
+                closeQuickAdd()
+            }
         }
     }
 

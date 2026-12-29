@@ -341,6 +341,9 @@ private fun BudgetCompareRow(label: String, actual: Long, limit: Long, pct: Doub
 @Composable
 fun SettingsScreen(
     data: FinanceDashboardData,
+    userEmail: String = "",
+    onSyncNow: () -> Unit = {},
+    onSignOut: () -> Unit = {},
     onSaveSettings: (AppSettingsEntity) -> Unit,
     onSetPin: (String) -> Unit,
     onAddRule: (String, String, String) -> Unit,
@@ -397,6 +400,37 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Cloud Sync (Firebase Firestore offline-first)
+        item {
+            ObsidianCard {
+                Text("Sinkronisasi Cloud (Firestore)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (userEmail.isNotBlank()) "Akun Google: $userEmail" else "Terhubung ke akun Google",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Status: ${data.settings.syncLabel} · Data tetap tersimpan lokal saat offline & otomatis sinkron ulang saat internet kembali.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LimeAccent
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onSyncNow,
+                        colors = ButtonDefaults.buttonColors(containerColor = LimeAccent, contentColor = TextOnLime),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("Sinkronkan") }
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("Keluar Akun", color = CoralAlert) }
+                }
+            }
+        }
+
         // Mode Pro & Profile
         item {
             ObsidianCard {
