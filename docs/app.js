@@ -1,282 +1,33 @@
+// NeracaKu v4 — App Controller, Modals, Theme & Privacy Engine, Cloud Sync Wiring
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'neracaku_pwa_state_v1';
-  const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  const MONTHS_FULL_ID = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-  ];
+  const S = window.NeracaKuState;
+  const VC = window.NeracaKuViewsCore;
+  const VM = window.NeracaKuViewsMore;
+  const { SVG } = VC;
 
-  const EXPENSE_CATEGORIES = ['Makan & Minum', 'Transportasi', 'Tagihan & Utilitas', 'Belanja', 'Kesehatan', 'Hiburan', 'Cicilan', 'Lainnya'];
-  const INCOME_CATEGORIES = ['Gaji', 'Bonus', 'Freelance', 'Investasi', 'Hadiah', 'Lainnya'];
-
-  // Icons
-  const SVG = {
-    downLeft: '<svg viewBox="0 0 24 24" class="icon"><path d="M17 7 7 17M17 17H7V7"/></svg>',
-    upRight: '<svg viewBox="0 0 24 24" class="icon"><path d="M7 17 17 7M7 7h10v10"/></svg>',
-    swap: '<svg viewBox="0 0 24 24" class="icon"><path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></svg>',
-    trash: '<svg viewBox="0 0 24 24" class="icon" style="width:18px;height:18px"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
-    calendar: '<svg viewBox="0 0 24 24" class="icon" style="width:18px;height:18px"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
-    chevronLeft: '<svg viewBox="0 0 24 24" class="icon"><path d="M15 18l-6-6 6-6"/></svg>',
-    chevronRight: '<svg viewBox="0 0 24 24" class="icon"><path d="M9 18l6-6-6-6"/></svg>',
-    plus: '<svg viewBox="0 0 24 24" class="icon" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg>',
-    wallet: '<svg viewBox="0 0 24 24" class="icon"><path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M16 12h5"/></svg>',
-    trend: '<svg viewBox="0 0 24 24" class="icon"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>',
-    scale: '<svg viewBox="0 0 24 24" class="icon"><path d="M4 19h16M6 16V8M12 16V5M18 16v-6"/></svg>',
-    ratio: '<svg viewBox="0 0 24 24" class="icon"><path d="M12 20V10M18 20V4M6 20v-4"/></svg>',
-    settings: '<svg viewBox="0 0 24 24" class="icon"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>'
+  const VIEW_TITLES = {
+    analytics: 'Analitik',
+    transactions: 'Riwayat Transaksi',
+    accounts: 'Rekening & Saldo',
+    savings: 'Tabungan & Pos',
+    portfolio: 'Portofolio Investasi',
+    allocation: 'Alokasi Bulanan',
+    recurring: 'Rutin & Tahunan',
+    cashflow: 'Arus Kas',
+    balance: 'Neraca',
+    ratios: 'Rasio Sehat',
+    settings: 'Setelan'
   };
 
-  function esc(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function jakartaTodayIso() {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-    return fmt.format(new Date());
-  }
-
-  function currentMonthKey() {
-    return jakartaTodayIso().slice(0, 7);
-  }
-
-  function shiftMonth(ym, delta) {
-    const [y, m] = ym.split('-').map(Number);
-    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-  }
-
-  function formatMonthFull(ym) {
-    const [y, m] = ym.split('-').map(Number);
-    return `${MONTHS_FULL_ID[(m || 1) - 1]} ${y}`;
-  }
-
-  function formatMonthShort(ym) {
-    const m = Number(ym.split('-')[1] || 1);
-    return MONTHS_ID[m - 1];
-  }
-
-  function formatDateId(iso) {
-    const [y, m, d] = iso.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    return new Intl.DateTimeFormat('id-ID', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC'
-    }).format(dt);
-  }
-
-  function formatRp(val) {
-    const n = Math.round(Number(val) || 0);
-    const sign = n < 0 ? '-' : '';
-    const abs = Math.abs(n).toLocaleString('id-ID');
-    return `${sign}Rp${abs}`;
-  }
-
-  function formatRpCompact(val) {
-    const n = Math.round(Number(val) || 0);
-    const sign = n < 0 ? '-' : '';
-    const abs = Math.abs(n);
-    if (abs >= 1_000_000_000) return `${sign}Rp${(abs / 1_000_000_000).toLocaleString('id-ID', { maximumFractionDigits: 1 })} M`;
-    if (abs >= 1_000_000) return `${sign}Rp${(abs / 1_000_000).toLocaleString('id-ID', { maximumFractionDigits: 1 })} jt`;
-    if (abs >= 1_000) return `${sign}Rp${(abs / 1_000).toLocaleString('id-ID', { maximumFractionDigits: 0 })} rb`;
-    return `${sign}Rp${abs}`;
-  }
-
-  function formatPct(num) {
-    if (!Number.isFinite(num)) return 'N/A';
-    return `${num.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
-  }
-
-  function parseAmountId(raw) {
-    let s = String(raw || '').trim().toLowerCase().replace(/rp/g, '').replace(/\s+/g, '');
-    if (!s) return 0;
-    let mult = 1;
-    if (s.endsWith('jt') || s.endsWith('juta')) {
-      mult = 1_000_000;
-      s = s.replace(/(jt|juta)$/, '');
-    } else if (s.endsWith('rb') || s.endsWith('ribu') || s.endsWith('k')) {
-      mult = 1_000;
-      s = s.replace(/(rb|ribu|k)$/, '');
-    } else if (s.endsWith('m') || s.endsWith('miliar')) {
-      mult = 1_000_000_000;
-      s = s.replace(/(m|miliar)$/, '');
-    }
-    if (mult > 1) {
-      s = s.replace(/\./g, '').replace(',', '.');
-      const v = parseFloat(s);
-      return Number.isFinite(v) && v > 0 ? Math.round(v * mult) : 0;
-    }
-    const digits = s.replace(/[^0-9]/g, '');
-    return digits ? parseInt(digits, 10) : 0;
-  }
-
-  function uid(prefix = 'id') {
-    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  }
-
-  function buildDemoState() {
-    const cm = currentMonthKey();
-    const today = jakartaTodayIso();
-    const dayOfMonth = Number(today.slice(8, 10));
-    const clampDay = (ym, d) => {
-      const [y, m] = ym.split('-').map(Number);
-      const maxD = new Date(Date.UTC(y, m, 0)).getUTCDate();
-      return `${ym}-${String(Math.min(d, maxD)).padStart(2, '0')}`;
-    };
-
-    const accounts = [
-      { id: 'acc_bca', name: 'Bank BCA', kind: 'KAS', openingBalance: 14_500_000 },
-      { id: 'acc_jago', name: 'Kantong Jago', kind: 'KAS', openingBalance: 9_200_000 },
-      { id: 'acc_gopay', name: 'GoPay', kind: 'KAS', openingBalance: 850_000 },
-      { id: 'acc_rdn', name: 'Bibit Reksa Dana', kind: 'INVESTASI', openingBalance: 38_000_000 },
-      { id: 'acc_emas', name: 'Tabungan Emas', kind: 'INVESTASI', openingBalance: 15_400_000 }
-    ];
-
-    const debts = [
-      { id: 'debt_cc', name: 'Kartu Kredit', balance: 2_350_000, monthlyDue: 1_200_000 },
-      { id: 'debt_motor', name: 'Cicilan Motor', balance: 11_400_000, monthlyDue: 950_000 }
-    ];
-
-    const goals = [
-      { id: 'goal_darurat', name: 'Dana Darurat 6 Bulan', target: 45_000_000, saved: 28_500_000 },
-      { id: 'goal_liburan', name: 'Liburan Akhir Tahun', target: 12_000_000, saved: 7_400_000 },
-      { id: 'goal_rumah', name: 'DP Rumah Pertama', target: 120_000_000, saved: 42_000_000 }
-    ];
-
-    const txs = [];
-    for (let i = 5; i >= 0; i--) {
-      const ym = shiftMonth(cm, -i);
-      const isCurr = i === 0;
-      const gDay = isCurr ? Math.min(1, dayOfMonth) : 1;
-      txs.push({
-        id: uid('tx'),
-        date: clampDay(ym, gDay),
-        type: 'INCOME',
-        amount: 12_500_000,
-        category: 'Gaji',
-        note: `Gaji Bulanan ${formatMonthShort(ym)}`,
-        accountId: 'acc_bca',
-        toAccountId: null
-      });
-      if (i % 2 === 0 && (!isCurr || dayOfMonth >= 12)) {
-        txs.push({
-          id: uid('tx'),
-          date: clampDay(ym, 12),
-          type: 'INCOME',
-          amount: 2_200_000 + i * 150_000,
-          category: 'Freelance',
-          note: 'Proyek Desain & Konsultasi',
-          accountId: 'acc_jago',
-          toAccountId: null
-        });
-      }
-      const monthlyItems = [
-        { day: 3, amt: 1_850_000, cat: 'Tagihan & Utilitas', note: 'Listrik, Air & Internet', acc: 'acc_bca' },
-        { day: 5, amt: 950_000, cat: 'Cicilan', note: 'Cicilan Motor Bulanan', acc: 'acc_bca' },
-        { day: 7, amt: 620_000 + i * 40_000, cat: 'Makan & Minum', note: 'Belanja Dapur & Kopi', acc: 'acc_gopay' },
-        { day: 10, amt: 450_000, cat: 'Transportasi', note: 'BBM & Commuter Line', acc: 'acc_gopay' },
-        { day: 15, amt: 1_150_000, cat: 'Belanja', note: 'Kebutuhan Rumah Tangga', acc: 'acc_jago' },
-        { day: 18, amt: 380_000, cat: 'Hiburan', note: 'Langganan & Bioskop', acc: 'acc_gopay' },
-        { day: 22, amt: 520_000, cat: 'Kesehatan', note: 'Apotek & Vitamin', acc: 'acc_bca' }
-      ];
-      for (const item of monthlyItems) {
-        if (!isCurr || item.day <= dayOfMonth) {
-          txs.push({
-            id: uid('tx'),
-            date: clampDay(ym, item.day),
-            type: 'EXPENSE',
-            amount: item.amt,
-            category: item.cat,
-            note: item.note,
-            accountId: item.acc,
-            toAccountId: null
-          });
-        }
-      }
-      if (!isCurr || dayOfMonth >= 2) {
-        txs.push({
-          id: uid('tx'),
-          date: clampDay(ym, 2),
-          type: 'TRANSFER',
-          amount: 2_500_000,
-          category: 'Transfer',
-          note: 'Autodebit Investasi Reksa Dana',
-          accountId: 'acc_bca',
-          toAccountId: 'acc_rdn'
-        });
-      }
-    }
-
-    return {
-      isDemo: true,
-      accounts,
-      debts,
-      goals,
-      transactions: txs.sort((a, b) => b.date.localeCompare(a.date))
-    };
-  }
-
-  function buildEmptyState() {
-    return {
-      isDemo: false,
-      accounts: [
-        { id: 'acc_cash', name: 'Kas / Dompet', kind: 'KAS', openingBalance: 0 },
-        { id: 'acc_bank', name: 'Rekening Bank Utama', kind: 'KAS', openingBalance: 0 }
-      ],
-      debts: [],
-      goals: [],
-      transactions: []
-    };
-  }
-
-  // App state (declared before loadState/saveState to avoid TDZ ReferenceError on first visit)
-  let state = null;
-
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
-          return parsed;
-        }
-      }
-    } catch (_) {}
-    const demo = buildDemoState();
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(demo));
-    } catch (_) {}
-    return demo;
-  }
-
-  function saveState(next) {
-    state = next;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {}
-    updateSyncLabel();
-  }
-
-  state = loadState();
   let currentView = 'analytics';
-  let selectedMonth = currentMonthKey();
-  let selectedChartMonth = currentMonthKey();
+  let selectedMonth = S.currentMonthKey();
+  let selectedChartMonth = S.currentMonthKey();
   let txFilterType = 'ALL';
   let txSearch = '';
+  let showInactiveAccounts = false;
+  let selectedDonutClass = null;
   let deferredInstallPrompt = null;
   let cloudStatus = {
     signedIn: false,
@@ -288,82 +39,64 @@
     lastError: null
   };
 
-  function queueCloud(op) {
-    if (window.NeracaKuCloud && typeof window.NeracaKuCloud.enqueue === 'function') {
-      window.NeracaKuCloud.enqueue(op);
-    }
-  }
+  // Run recurring auto-generation for current month (respects dismissedPeriods)
+  S.autoGenerateRecurringForMonth(S.currentMonthKey());
 
-  const VIEW_TITLES = {
-    analytics: 'Analitik',
-    transactions: 'Transaksi',
-    savings: 'Tabungan & Aset',
-    cashflow: 'Arus Kas',
-    balance: 'Neraca',
-    ratios: 'Rasio Sehat',
-    settings: 'Setelan'
-  };
-
-  // Calculations
-  function computeAccountBalance(acc) {
-    let bal = Math.round(acc.openingBalance || 0);
-    for (const tx of state.transactions) {
-      if (tx.type === 'INCOME' && tx.accountId === acc.id) bal += tx.amount;
-      else if (tx.type === 'EXPENSE' && tx.accountId === acc.id) bal -= tx.amount;
-      else if (tx.type === 'TRANSFER') {
-        if (tx.accountId === acc.id) bal -= tx.amount;
-        if (tx.toAccountId === acc.id) bal += tx.amount;
+  // Theme & Privacy
+  function resolveThemeMode(mode) {
+    if (mode === 'system') {
+      try {
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      } catch (_) {
+        return 'dark';
       }
     }
-    return bal;
+    return ['dark', 'amoled', 'light'].includes(mode) ? mode : 'dark';
   }
 
-  function getSummaryForMonth(ym) {
-    let income = 0;
-    let expense = 0;
-    const byCat = {};
-    const txs = state.transactions.filter((t) => t.date.startsWith(ym));
-    for (const t of txs) {
-      if (t.type === 'INCOME') income += t.amount;
-      else if (t.type === 'EXPENSE') {
-        expense += t.amount;
-        byCat[t.category] = (byCat[t.category] || 0) + t.amount;
-      }
+  function applyTheme() {
+    const t = S.getTheme();
+    const resolved = resolveThemeMode(t.mode);
+    const root = document.documentElement;
+    if (root && root.setAttribute) {
+      root.setAttribute('data-theme', resolved);
+      root.setAttribute('data-density', t.density === 'compact' ? 'compact' : 'comfortable');
+      root.setAttribute('data-radius', t.radius === 'sharp' ? 'sharp' : 'round');
+      const { r, g, b } = S.hexToRgb(t.accentHex);
+      root.style?.setProperty('--accent', t.accentHex);
+      root.style?.setProperty('--accent-ink', S.contrastInk(t.accentHex));
+      root.style?.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, ${resolved === 'light' ? '0.18' : '0.14'})`);
+      root.style?.setProperty('--accent-border', `rgba(${r}, ${g}, ${b}, 0.40)`);
     }
-    const surplus = income - expense;
-    const savingsRate = income > 0 ? (surplus / income) * 100 : NaN;
-    return { income, expense, surplus, savingsRate, byCat, txs };
-  }
-
-  function getNetWorthData() {
-    let cash = 0;
-    let investment = 0;
-    const accountRows = state.accounts.map((a) => {
-      const bal = computeAccountBalance(a);
-      if (a.kind === 'INVESTASI') investment += bal;
-      else cash += bal;
-      return { ...a, balance: bal };
-    });
-    const totalAssets = cash + investment;
-    const totalDebts = state.debts.reduce((s, d) => s + Math.round(d.balance || 0), 0);
-    const netWorth = totalAssets - totalDebts;
-    return { cash, investment, totalAssets, totalDebts, netWorth, accountRows };
-  }
-
-  function getLatestTxMonth() {
-    if (!state.transactions.length) return null;
-    const sorted = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date));
-    return sorted[0].date.slice(0, 7);
+    const metaTheme = document.getElementById('metaThemeColor');
+    if (metaTheme && metaTheme.setAttribute) {
+      metaTheme.setAttribute('content', resolved === 'amoled' ? '#000000' : (resolved === 'light' ? '#FFFFFF' : '#09090B'));
+    }
+    const privBtn = document.getElementById('btnPrivacy');
+    const privIcon = document.getElementById('privacyIcon');
+    if (privBtn) privBtn.classList.toggle('active', S.isPrivate());
+    if (privIcon) {
+      privIcon.innerHTML = S.isPrivate()
+        ? '<path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a21.8 21.8 0 0 1-2.16 3.19M1 1l22 22"/>'
+        : '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
+    }
   }
 
   // Toast
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById('toast');
+    if (!el) return;
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+  }
+
+  function queueCloud(op) {
+    if (window.NeracaKuCloud && typeof window.NeracaKuCloud.enqueue === 'function') {
+      window.NeracaKuCloud.enqueue(op);
+    }
   }
 
   function updateSyncLabel() {
@@ -376,8 +109,8 @@
       else if (pending > 0) label = `${pending} tertunda • Online`;
       else if (cloudStatus.lastSyncTime) label = `Tersinkron ${cloudStatus.lastSyncTime}`;
       else label = 'Cloud • Terhubung';
-    } else if (!online) {
-      label = pending > 0 ? `Offline • ${pending} tertunda` : 'Lokal • Offline';
+    } else if (!online && pending > 0) {
+      label = `Offline • ${pending} tertunda`;
     }
     const el1 = document.getElementById('syncStatus');
     const el2 = document.getElementById('sidebarSyncStatus');
@@ -385,591 +118,94 @@
     if (el2) el2.textContent = label;
   }
 
-  // Natural Language Quick Parser
-  function parseNaturalInput(text) {
-    const clean = String(text || '').trim();
-    if (!clean) return null;
-    const amountMatch = clean.match(/(?:rp\s*)?(\d+(?:[.,]\d+)?\s*(?:juta|jt|ribu|rb|k|miliar|m)?)\b/i);
-    if (!amountMatch) return null;
-    const amount = parseAmountId(amountMatch[1]);
-    if (amount <= 0) return null;
-    const lower = clean.toLowerCase();
-    let type = 'EXPENSE';
-    let category = 'Lainnya';
-    if (/(gaji|bonus|freelance|dapat|terima|pendapatan|hadiah|dividen|pemasukan)/.test(lower)) {
-      type = 'INCOME';
-      if (/gaji/.test(lower)) category = 'Gaji';
-      else if (/bonus/.test(lower)) category = 'Bonus';
-      else if (/freelance|proyek/.test(lower)) category = 'Freelance';
-      else if (/dividen|invest/.test(lower)) category = 'Investasi';
-      else category = 'Lainnya';
-    } else {
-      if (/(makan|kopi|minum|bakso|nasi|sarapan|jajan|snack|resto|kafe)/.test(lower)) category = 'Makan & Minum';
-      else if (/(bensin|bbm|gojek|grab|tol|parkir|kereta|mrt|ojol|transport)/.test(lower)) category = 'Transportasi';
-      else if (/(listrik|pln|air|pdam|wifi|internet|pulsa|paket|tagihan)/.test(lower)) category = 'Tagihan & Utilitas';
-      else if (/(belanja|indomaret|alfamart|supermarket|tokped|shopee|baju)/.test(lower)) category = 'Belanja';
-      else if (/(obat|dokter|klinik|rs|apotek|vitamin|sehat)/.test(lower)) category = 'Kesehatan';
-      else if (/(nonton|bioskop|game|netflix|spotify|hiburan)/.test(lower)) category = 'Hiburan';
-      else if (/(cicil|kredit|kpr|angsuran)/.test(lower)) category = 'Cicilan';
-    }
-    const note = clean.replace(amountMatch[0], '').replace(/\s{2,}/g, ' ').trim() || category;
-    return { type, amount, category, note };
-  }
-
   // Modal helpers
-  function openModal(html, onBind) {
+  function openModal(html, onBind, wide = false) {
     const backdrop = document.getElementById('modalBackdrop');
     const sheet = document.getElementById('modalSheet');
+    if (!backdrop || !sheet) return;
+    sheet.classList.toggle('wide', !!wide);
     sheet.innerHTML = html;
     backdrop.classList.remove('hidden');
     if (onBind) onBind(sheet);
   }
 
   function closeModal() {
-    document.getElementById('modalBackdrop').classList.add('hidden');
-    document.getElementById('modalSheet').innerHTML = '';
-  }
-
-  // Shared Month Selector Bar
-  function renderMonthBar() {
-    return `
-      <div class="month-bar">
-        <button class="icon-btn" data-month-shift="-1" aria-label="Bulan sebelumnya" type="button">${SVG.chevronLeft}</button>
-        <button class="month-pill" data-action="open-month-picker" type="button">${SVG.calendar}<span>${esc(formatMonthFull(selectedMonth))}</span></button>
-        <button class="icon-btn" data-month-shift="1" aria-label="Bulan berikutnya" type="button">${SVG.chevronRight}</button>
-      </div>
-    `;
-  }
-
-  // Views
-  function renderAnalytics() {
-    const nw = getNetWorthData();
-    const sm = getSummaryForMonth(selectedMonth);
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const ym = shiftMonth(selectedMonth, -i);
-      const s = getSummaryForMonth(ym);
-      months.push({ ym, label: formatMonthShort(ym), income: s.income, expense: s.expense });
+    const backdrop = document.getElementById('modalBackdrop');
+    const sheet = document.getElementById('modalSheet');
+    if (backdrop) backdrop.classList.add('hidden');
+    if (sheet) {
+      sheet.innerHTML = '';
+      sheet.classList.remove('wide');
     }
-    const maxBar = Math.max(1_000_000, ...months.flatMap((m) => [m.income, m.expense]));
-    if (!months.some((m) => m.ym === selectedChartMonth)) selectedChartMonth = selectedMonth;
-    const activeBar = months.find((m) => m.ym === selectedChartMonth) || months[months.length - 1];
-
-    const latestYm = getLatestTxMonth();
-    const emptyMonthBanner = sm.txs.length === 0 && latestYm && latestYm !== selectedMonth
-      ? `<div class="banner-warn">
-          <span>Belum ada transaksi di <strong>${esc(formatMonthFull(selectedMonth))}</strong>.</span>
-          <button class="btn btn-lime btn-sm" data-jump-month="${esc(latestYm)}" type="button">Loncat ke ${esc(formatMonthFull(latestYm))}</button>
-        </div>` : '';
-
-    const catEntries = Object.entries(sm.byCat).sort((a, b) => b[1] - a[1]);
-    const catHtml = catEntries.length
-      ? catEntries.map(([cat, amt]) => {
-          const pct = sm.expense > 0 ? (amt / sm.expense) * 100 : 0;
-          return `
-            <div>
-              <div class="row-between">
-                <strong style="font-size:0.9rem">${esc(cat)}</strong>
-                <span class="tabular" style="font-size:0.88rem">${formatRp(amt)} <span class="muted">(${formatPct(pct)})</span></span>
-              </div>
-              <div class="progress-track"><div class="progress-fill lavender" style="width:${Math.min(100, pct).toFixed(1)}%"></div></div>
-            </div>
-          `;
-        }).join('')
-      : `<div class="muted">Belum ada pengeluaran pada bulan ini.</div>`;
-
-    const statusBadge = !Number.isFinite(sm.savingsRate)
-      ? '<span class="status-pill status-waspada">Belum ada data</span>'
-      : sm.savingsRate >= 20
-        ? '<span class="status-pill status-sehat">● Sehat</span>'
-        : sm.savingsRate >= 0
-          ? '<span class="status-pill status-waspada">● Waspada</span>'
-          : '<span class="status-pill status-kritis">● Defisit</span>';
-
-    return `
-      ${renderMonthBar()}
-      ${emptyMonthBanner}
-      <section class="card card-hero">
-        <div class="row-between">
-          <span class="eyebrow">Kekayaan Bersih</span>
-          ${statusBadge}
-        </div>
-        <div class="hero-amount tabular">${formatRp(nw.netWorth)}</div>
-        <div class="row-gap muted tabular">
-          <span>Aset ${formatRpCompact(nw.totalAssets)}</span>
-          <span>•</span>
-          <span>Utang ${formatRpCompact(nw.totalDebts)}</span>
-          <span>•</span>
-          <span class="${sm.surplus >= 0 ? 'text-lime' : 'text-coral'}">Surplus ${formatRpCompact(sm.surplus)}</span>
-        </div>
-      </section>
-
-      <section class="grid-2">
-        <div class="card">
-          <div class="row-between">
-            <div>
-              <div class="muted">Total pemasukan</div>
-              <div class="kpi-value tabular text-lime">${formatRp(sm.income)}</div>
-            </div>
-            <div class="kpi-badge badge-lime">${SVG.downLeft}</div>
-          </div>
-          <div class="muted tabular" style="margin-top:8px">Rasio tabungan: <strong>${formatPct(sm.savingsRate)}</strong></div>
-        </div>
-
-        <div class="card card-lavender">
-          <div class="row-between">
-            <div>
-              <div class="muted">Total pengeluaran</div>
-              <div class="kpi-value tabular">${formatRp(sm.expense)}</div>
-            </div>
-            <div class="kpi-badge badge-lavender">${SVG.upRight}</div>
-          </div>
-          <div class="muted tabular" style="margin-top:8px">${sm.txs.length} transaksi bulan ini</div>
-        </div>
-      </section>
-
-      <section class="card chart-wrap">
-        <div class="row-between">
-          <h2 class="section-title" style="margin:0">Arus 6 Bulan Terakhir</h2>
-          <div class="row-gap" style="font-size:0.75rem">
-            <span class="text-lime">● Masuk</span>
-            <span style="color:var(--lavender-a)">● Keluar</span>
-          </div>
-        </div>
-        <div class="chart-tooltip tabular">
-          <strong>${esc(formatMonthFull(activeBar.ym))}</strong>
-          <span>
-            <span class="text-lime">Masuk ${formatRpCompact(activeBar.income)}</span>
-            &nbsp;•&nbsp;
-            <span style="color:var(--lavender-a)">Keluar ${formatRpCompact(activeBar.expense)}</span>
-          </span>
-        </div>
-        <div class="chart-body">
-          <div class="chart-yaxis tabular">
-            <span>${formatRpCompact(maxBar)}</span>
-            <span>${formatRpCompact(maxBar / 2)}</span>
-            <span>Rp0</span>
-          </div>
-          <div class="chart-bars">
-            ${months.map((m) => {
-              const inH = Math.max(2, Math.round((m.income / maxBar) * 156));
-              const outH = Math.max(2, Math.round((m.expense / maxBar) * 156));
-              const sel = m.ym === activeBar.ym ? 'selected' : '';
-              return `
-                <button class="bar-col ${sel}" data-chart-month="${esc(m.ym)}" type="button" aria-label="Pilih ${esc(formatMonthFull(m.ym))}">
-                  <div class="bar-pair">
-                    <div class="bar bar-in" style="height:${inH}px"></div>
-                    <div class="bar bar-out" style="height:${outH}px"></div>
-                  </div>
-                  <span class="bar-label">${esc(m.label)}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="row-between" style="margin-bottom:12px">
-          <h2 class="section-title" style="margin:0">Pengeluaran per Kategori</h2>
-          <button class="btn btn-surface btn-sm" data-nav="transactions" type="button">Lihat Semua</button>
-        </div>
-        <div class="list" style="gap:12px">${catHtml}</div>
-      </section>
-    `;
   }
 
-  function renderTransactions() {
-    const sm = getSummaryForMonth(selectedMonth);
-    const q = txSearch.trim().toLowerCase();
-    const filtered = sm.txs.filter((t) => {
-      if (txFilterType !== 'ALL' && t.type !== txFilterType) return false;
-      if (q && !`${t.note} ${t.category}`.toLowerCase().includes(q)) return false;
-      return true;
-    }).sort((a, b) => b.date.localeCompare(a.date));
-
-    const accMap = Object.fromEntries(state.accounts.map((a) => [a.id, a.name]));
-    const groups = {};
-    for (const t of filtered) {
-      if (!groups[t.date]) groups[t.date] = [];
-      groups[t.date].push(t);
-    }
-    const latestYm = getLatestTxMonth();
-
-    const listHtml = Object.keys(groups).length
-      ? Object.entries(groups).map(([date, items]) => `
-          <div class="date-group-header">${esc(formatDateId(date))}</div>
-          <div class="list">
-            ${items.map((t) => {
-              const badge = t.type === 'INCOME'
-                ? `<div class="kpi-badge badge-lime">${SVG.downLeft}</div>`
-                : t.type === 'EXPENSE'
-                  ? `<div class="kpi-badge badge-coral">${SVG.upRight}</div>`
-                  : `<div class="kpi-badge" style="background:rgba(201,207,255,0.14);color:var(--lavender-a)">${SVG.swap}</div>`;
-              const sign = t.type === 'INCOME' ? '+' : t.type === 'EXPENSE' ? '-' : '';
-              const amtCls = t.type === 'INCOME' ? 'text-lime' : t.type === 'EXPENSE' ? 'text-coral' : '';
-              const accInfo = t.type === 'TRANSFER'
-                ? `${accMap[t.accountId] || 'Akun'} → ${accMap[t.toAccountId] || 'Akun'}`
-                : (accMap[t.accountId] || 'Akun');
-              return `
-                <div class="list-item">
-                  <div class="list-item-left">
-                    ${badge}
-                    <div class="list-item-meta">
-                      <div class="list-item-title">${esc(t.note || t.category)}</div>
-                      <div class="list-item-sub">${esc(t.category)} • ${esc(accInfo)}</div>
-                    </div>
-                  </div>
-                  <div class="row-gap" style="gap:4px">
-                    <div class="list-item-right tabular">
-                      <strong class="${amtCls}">${sign}${formatRp(t.amount)}</strong>
-                    </div>
-                    <button class="del-btn" data-del-tx="${esc(t.id)}" aria-label="Hapus transaksi" type="button">${SVG.trash}</button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        `).join('')
-      : `<div class="card empty-state">
-          <div>Belum ada transaksi yang cocok di ${esc(formatMonthFull(selectedMonth))}.</div>
-          ${latestYm && latestYm !== selectedMonth
-            ? `<button class="btn btn-surface btn-sm" data-jump-month="${esc(latestYm)}" type="button">Loncat ke ${esc(formatMonthFull(latestYm))}</button>`
-            : `<button class="btn btn-lime btn-sm" data-action="open-add" type="button">${SVG.plus} Tambah Transaksi</button>`}
-        </div>`;
-
-    return `
-      ${renderMonthBar()}
-      <div class="field">
-        <input class="input" id="txSearchInput" type="search" placeholder="Cari catatan atau kategori..." value="${esc(txSearch)}" />
-      </div>
-      <div class="chips">
-        ${[
-          ['ALL', 'Semua'],
-          ['INCOME', 'Pemasukan'],
-          ['EXPENSE', 'Pengeluaran'],
-          ['TRANSFER', 'Transfer']
-        ].map(([k, lbl]) => `<button class="chip ${txFilterType === k ? 'active' : ''}" data-tx-filter="${k}" type="button">${lbl}</button>`).join('')}
-      </div>
-      ${listHtml}
-    `;
+  // Helper: Grouped Account <option> list (locked to Master ID)
+  function buildAccountOptions(selectedId = '', filterGroups = null) {
+    const st = S.get();
+    const groups = filterGroups || ['CASH', 'BANK', 'EWALLET', 'RDN', 'LIABILITY_CARD'];
+    return groups.map((gKey) => {
+      const accs = st.accounts.filter((a) => a.group === gKey && (a.active || a.id === selectedId));
+      if (!accs.length) return '';
+      return `<optgroup label="${S.esc(S.ACCOUNT_GROUP_META[gKey].label)}">
+        ${accs.map((a) => `<option value="${S.esc(a.id)}" ${a.id === selectedId ? 'selected' : ''}>${S.esc(a.name)}</option>`).join('')}
+      </optgroup>`;
+    }).join('');
   }
 
-  function renderSavings() {
-    const nw = getNetWorthData();
-    const goalsHtml = state.goals.length
-      ? state.goals.map((g) => {
-          const pct = g.target > 0 ? Math.min(100, (g.saved / g.target) * 100) : 0;
-          return `
-            <div class="card">
-              <div class="row-between">
-                <div>
-                  <strong style="font-size:0.98rem">${esc(g.name)}</strong>
-                  <div class="muted tabular">${formatRp(g.saved)} dari ${formatRp(g.target)}</div>
-                </div>
-                <span class="status-pill status-sehat tabular">${formatPct(pct)}</span>
-              </div>
-              <div class="progress-track"><div class="progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
-              <div class="row-gap" style="margin-top:12px">
-                <button class="btn btn-lime btn-sm" data-topup-goal="${esc(g.id)}" type="button">${SVG.plus} Setor</button>
-                <button class="btn btn-danger btn-sm" data-del-goal="${esc(g.id)}" type="button">Hapus</button>
-              </div>
-            </div>
-          `;
-        }).join('')
-      : `<div class="card empty-state">Belum ada target tabungan.</div>`;
-
-    const accHtml = nw.accountRows.map((a) => `
-      <div class="list-item">
-        <div class="list-item-left">
-          <div class="kpi-badge ${a.kind === 'INVESTASI' ? 'badge-lime' : ''}" style="${a.kind === 'INVESTASI' ? '' : 'background:rgba(201,207,255,0.14);color:var(--lavender-a)'}">${a.kind === 'INVESTASI' ? SVG.trend : SVG.wallet}</div>
-          <div class="list-item-meta">
-            <div class="list-item-title">${esc(a.name)}</div>
-            <div class="list-item-sub">${a.kind === 'INVESTASI' ? 'Investasi & Aset' : 'Kas & Rekening'}</div>
-          </div>
-        </div>
-        <strong class="tabular ${a.balance < 0 ? 'text-coral' : ''}">${formatRp(a.balance)}</strong>
-      </div>
-    `).join('');
-
-    return `
-      <section class="grid-2">
-        <div class="card">
-          <div class="muted">Kas &amp; Rekening</div>
-          <div class="kpi-value tabular">${formatRp(nw.cash)}</div>
-        </div>
-        <div class="card">
-          <div class="muted">Investasi &amp; Aset</div>
-          <div class="kpi-value tabular text-lime">${formatRp(nw.investment)}</div>
-        </div>
-      </section>
-
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Target Tabungan</h2>
-        <button class="btn btn-lime btn-sm" data-action="open-add-goal" type="button">${SVG.plus} Target Baru</button>
-      </div>
-      <div class="grid-2">${goalsHtml}</div>
-
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Dompet &amp; Portofolio</h2>
-        <button class="btn btn-surface btn-sm" data-action="open-add-account" type="button">${SVG.plus} Akun Baru</button>
-      </div>
-      <div class="list">${accHtml}</div>
-    `;
+  function buildCategoryOptions(kind, selectedId = '') {
+    const st = S.get();
+    const cats = st.categories.filter((c) => c.kind === kind);
+    const buckets = kind === 'INCOME'
+      ? [['AKTIF', 'Pendapatan Aktif'], ['PASIF', 'Pendapatan Pasif']]
+      : [['TETAP', 'Kebutuhan Tetap'], ['VARIABEL', 'Kebutuhan Variabel'], ['DISKRESIONER', 'Diskresioner / Gaya Hidup']];
+    return buckets.map(([bk, lbl]) => {
+      const list = cats.filter((c) => c.bucket === bk);
+      if (!list.length) return '';
+      return `<optgroup label="${S.esc(lbl)}">
+        ${list.map((c) => `<option value="${S.esc(c.id)}" ${c.id === selectedId ? 'selected' : ''}>${S.esc(c.name)}</option>`).join('')}
+      </optgroup>`;
+    }).join('');
   }
 
-  function renderCashFlow() {
-    const rows = [];
-    for (let i = 5; i >= 0; i--) {
-      const ym = shiftMonth(selectedMonth, -i);
-      const s = getSummaryForMonth(ym);
-      rows.push({ ym, ...s });
-    }
-    const sm = rows[rows.length - 1];
-    return `
-      ${renderMonthBar()}
-      <section class="grid-3">
-        <div class="card"><div class="muted">Arus Masuk</div><div class="kpi-value tabular text-lime">${formatRp(sm.income)}</div></div>
-        <div class="card"><div class="muted">Arus Keluar</div><div class="kpi-value tabular text-coral">${formatRp(sm.expense)}</div></div>
-        <div class="card"><div class="muted">Arus Bersih</div><div class="kpi-value tabular ${sm.surplus >= 0 ? 'text-lime' : 'text-coral'}">${formatRp(sm.surplus)}</div></div>
-      </section>
-      <div class="list">
-        ${rows.reverse().map((r) => `
-          <div class="list-item">
-            <div>
-              <strong>${esc(formatMonthFull(r.ym))}</strong>
-              <div class="list-item-sub tabular">Masuk ${formatRpCompact(r.income)} • Keluar ${formatRpCompact(r.expense)}</div>
-            </div>
-            <div class="list-item-right tabular">
-              <strong class="${r.surplus >= 0 ? 'text-lime' : 'text-coral'}">${r.surplus >= 0 ? '+' : ''}${formatRp(r.surplus)}</strong>
-              <div class="list-item-sub">${formatPct(r.savingsRate)}</div>
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  }
-
-  function renderBalanceSheet() {
-    const nw = getNetWorthData();
-    const debtHtml = state.debts.length
-      ? state.debts.map((d) => `
-          <div class="list-item">
-            <div>
-              <div class="list-item-title">${esc(d.name)}</div>
-              <div class="list-item-sub tabular">Cicilan ${formatRp(d.monthlyDue)}/bln</div>
-            </div>
-            <div class="row-gap" style="gap:4px">
-              <strong class="tabular text-coral">${formatRp(d.balance)}</strong>
-              <button class="del-btn" data-del-debt="${esc(d.id)}" aria-label="Hapus utang" type="button">${SVG.trash}</button>
-            </div>
-          </div>
-        `).join('')
-      : `<div class="card empty-state">Tidak ada utang / kewajiban tercatat.</div>`;
-
-    return `
-      <section class="card card-hero">
-        <div class="eyebrow">Kekayaan Bersih (Aset - Kewajiban)</div>
-        <div class="hero-amount tabular">${formatRp(nw.netWorth)}</div>
-        <div class="row-gap muted tabular">
-          <span>Total Aset: <strong class="text-lime">${formatRp(nw.totalAssets)}</strong></span>
-          <span>•</span>
-          <span>Total Kewajiban: <strong class="text-coral">${formatRp(nw.totalDebts)}</strong></span>
-        </div>
-      </section>
-
-      <h2 class="section-title">Aset (${nw.accountRows.length})</h2>
-      <div class="list">
-        ${nw.accountRows.map((a) => `
-          <div class="list-item">
-            <div>
-              <div class="list-item-title">${esc(a.name)}</div>
-              <div class="list-item-sub">${a.kind === 'INVESTASI' ? 'Investasi' : 'Kas / Bank'}</div>
-            </div>
-            <strong class="tabular">${formatRp(a.balance)}</strong>
-          </div>
-        `).join('')}
-      </div>
-
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Utang &amp; Kewajiban</h2>
-        <button class="btn btn-surface btn-sm" data-action="open-add-debt" type="button">${SVG.plus} Tambah Utang</button>
-      </div>
-      <div class="list">${debtHtml}</div>
-    `;
-  }
-
-  function renderRatios() {
-    const nw = getNetWorthData();
-    const sm = getSummaryForMonth(selectedMonth);
-    const avgExpense = (() => {
-      let sum = 0; let count = 0;
-      for (let i = 0; i < 3; i++) {
-        const s = getSummaryForMonth(shiftMonth(selectedMonth, -i));
-        if (s.expense > 0) { sum += s.expense; count++; }
-      }
-      return count > 0 ? Math.round(sum / count) : 0;
-    })();
-    const monthlyDebt = state.debts.reduce((s, d) => s + Math.round(d.monthlyDue || 0), 0);
-
-    const savingsRatio = sm.income > 0 ? (sm.surplus / sm.income) * 100 : NaN;
-    const emergencyMonths = avgExpense > 0 ? nw.cash / avgExpense : NaN;
-    const debtRatio = nw.totalAssets > 0 ? (nw.totalDebts / nw.totalAssets) * 100 : NaN;
-    const dsr = sm.income > 0 ? (monthlyDebt / sm.income) * 100 : NaN;
-    const investRatio = nw.totalAssets > 0 ? (nw.investment / nw.totalAssets) * 100 : NaN;
-
-    const cards = [
-      {
-        title: 'Rasio Tabungan',
-        value: formatPct(savingsRatio),
-        target: 'Target ≥ 20%',
-        status: !Number.isFinite(savingsRatio) ? 'waspada' : savingsRatio >= 20 ? 'sehat' : savingsRatio >= 0 ? 'waspada' : 'kritis',
-        desc: 'Persentase pemasukan yang berhasil disimpan bulan ini.'
-      },
-      {
-        title: 'Dana Darurat (Likuiditas)',
-        value: Number.isFinite(emergencyMonths) ? `${emergencyMonths.toLocaleString('id-ID', { maximumFractionDigits: 1 })} bln` : 'N/A',
-        target: 'Target ≥ 6 bulan',
-        status: !Number.isFinite(emergencyMonths) ? 'waspada' : emergencyMonths >= 6 ? 'sehat' : emergencyMonths >= 3 ? 'waspada' : 'kritis',
-        desc: 'Lama kas/bank dapat menutup rata-rata pengeluaran bulanan.'
-      },
-      {
-        title: 'Rasio Utang terhadap Aset',
-        value: formatPct(debtRatio),
-        target: 'Target ≤ 35%',
-        status: !Number.isFinite(debtRatio) ? 'waspada' : debtRatio <= 35 ? 'sehat' : debtRatio <= 60 ? 'waspada' : 'kritis',
-        desc: 'Porsi total aset yang dibiayai dari utang/cicilan.'
-      },
-      {
-        title: 'Beban Cicilan (DSR)',
-        value: formatPct(dsr),
-        target: 'Target ≤ 30%',
-        status: !Number.isFinite(dsr) ? 'waspada' : dsr <= 30 ? 'sehat' : dsr <= 40 ? 'waspada' : 'kritis',
-        desc: 'Porsi pemasukan bulanan untuk membayar cicilan utang.'
-      },
-      {
-        title: 'Porsi Aset Investasi',
-        value: formatPct(investRatio),
-        target: 'Target ≥ 30%',
-        status: !Number.isFinite(investRatio) ? 'waspada' : investRatio >= 30 ? 'sehat' : investRatio >= 15 ? 'waspada' : 'kritis',
-        desc: 'Bagian kekayaan yang ditempatkan di instrumen produktif.'
-      }
-    ];
-
-    return `
-      ${renderMonthBar()}
-      <div class="grid-2">
-        ${cards.map((c) => `
-          <div class="card">
-            <div class="row-between">
-              <strong style="font-size:0.95rem">${esc(c.title)}</strong>
-              <span class="status-pill status-${c.status}">${c.status === 'sehat' ? 'Sehat' : c.status === 'waspada' ? 'Waspada' : 'Kritis'}</span>
-            </div>
-            <div class="kpi-value tabular">${esc(c.value)}</div>
-            <div class="muted" style="margin-top:4px"><strong>${esc(c.target)}</strong> • ${esc(c.desc)}</div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  }
-
-  function renderSettings() {
-    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const pending = cloudStatus.pendingCount || 0;
-    const syncStateText = cloudStatus.signedIn
-      ? (cloudStatus.syncing
-          ? 'Sedang menyinkronkan ke Firebase Firestore...'
-          : (!online
-              ? `Offline — ${pending} perubahan tersimpan lokal dan akan otomatis terkirim saat internet aktif.`
-              : (pending > 0
-                  ? `${pending} perubahan menunggu dikirim ke cloud.`
-                  : (cloudStatus.lastSyncTime
-                      ? `Tersinkron otomatis pukul ${cloudStatus.lastSyncTime}.`
-                      : 'Terhubung ke Firebase Firestore.'))))
-      : 'Masuk dengan akun Google agar data lokal Anda otomatis tersinkron ke HP Android & perangkat lain.';
-    const errorHtml = cloudStatus.lastError
-      ? `<div class="banner-warn" style="margin-top:10px"><span>${esc(cloudStatus.lastError)}</span></div>`
-      : '';
-    const cloudCardHtml = `
-      <section class="card">
-        <div class="row-between">
-          <h2 class="section-title" style="margin:0">Sinkronisasi Cloud (Firestore)</h2>
-          <span class="status-pill ${cloudStatus.signedIn ? (online ? 'status-sehat' : 'status-waspada') : 'status-waspada'}">
-            ${cloudStatus.signedIn ? (online ? 'Aktif' : 'Offline') : 'Lokal'}
-          </span>
-        </div>
-        <p class="muted" style="margin:8px 0 4px">
-          ${cloudStatus.signedIn ? `Akun: <strong>${esc(cloudStatus.email || 'Akun Google')}</strong>` : 'Mode offline-first: semua perubahan tetap tersimpan di perangkat meski tanpa internet.'}
-        </p>
-        <p class="muted" style="margin:0 0 12px">${esc(syncStateText)}</p>
-        <div class="row-gap">
-          ${cloudStatus.signedIn
-            ? `<button class="btn btn-lime" id="btnCloudSyncNow" type="button" ${cloudStatus.syncing ? 'disabled' : ''}>${cloudStatus.syncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}</button>
-               <button class="btn btn-surface" id="btnCloudSignOut" type="button">Keluar Akun</button>`
-            : `<button class="btn btn-lime" id="btnCloudSignIn" type="button">Masuk dengan Google</button>`}
-        </div>
-        ${errorHtml}
-      </section>
-    `;
-
-    return `
-      ${cloudCardHtml}
-
-      <section class="card">
-        <h2 class="section-title" style="margin-top:0">Pasang di HP Android &amp; Windows</h2>
-        <p class="muted" style="margin:6px 0 12px">
-          NeracaKu Web berjalan penuh secara <strong>offline-first</strong>: data langsung disimpan lokal dan disinkronkan ulang ke cloud saat internet tersedia.
-        </p>
-        <div class="row-gap">
-          <button class="btn btn-surface" id="settingsInstallBtn" type="button">${SVG.plus} Instal ke Layar Utama / Desktop</button>
-        </div>
-        <ul class="muted" style="margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px">
-          <li><strong>Android (Chrome):</strong> ketuk ikon menu ⋮ → <em>Tambahkan ke layar utama / Instal aplikasi</em>.</li>
-          <li><strong>Windows (Edge / Chrome):</strong> klik ikon instal di ujung kanan kolom alamat → <em>Instal NeracaKu</em>.</li>
-        </ul>
-      </section>
-
-      <section class="card">
-        <h2 class="section-title" style="margin-top:0">Cadangan &amp; Ekspor Data</h2>
-        <p class="muted" style="margin:6px 0 12px">Simpan salinan JSON untuk pemulihan atau CSV untuk dibuka di Excel / Google Sheets.</p>
-        <div class="row-gap">
-          <button class="btn btn-surface" data-action="export-json" type="button">Ekspor JSON</button>
-          <button class="btn btn-surface" data-action="export-csv" type="button">Ekspor CSV</button>
-          <label class="btn btn-surface" style="cursor:pointer">
-            Impor JSON
-            <input id="importJsonInput" type="file" accept="application/json" style="display:none" />
-          </label>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2 class="section-title" style="margin-top:0">Data Demo &amp; Reset</h2>
-        <p class="muted" style="margin:6px 0 12px">Status saat ini: <strong>${state.isDemo ? 'Memuat Data Demo' : 'Data Pribadi'}</strong> (${state.transactions.length} transaksi).</p>
-        <div class="row-gap">
-          <button class="btn btn-surface" data-action="load-demo" type="button">Muat Ulang Data Demo</button>
-          <button class="btn btn-danger" data-action="clear-all" type="button">Hapus Semua Data</button>
-        </div>
-      </section>
-    `;
-  }
-
+  // Main render
   function render() {
-    document.getElementById('pageTitle').textContent = VIEW_TITLES[currentView] || 'NeracaKu';
+    applyTheme();
+    const titleEl = document.getElementById('pageTitle');
+    if (titleEl) titleEl.textContent = VIEW_TITLES[currentView] || 'NeracaKu';
     document.querySelectorAll('[data-nav]').forEach((el) => {
       el.classList.toggle('active', el.getAttribute('data-nav') === currentView);
     });
     const backBtn = document.getElementById('btnBack');
-    if (backBtn) backBtn.style.opacity = currentView === 'analytics' ? '0.45' : '1';
+    if (backBtn && backBtn.style) backBtn.style.opacity = currentView === 'analytics' ? '0.45' : '1';
+
+    const ctx = {
+      selectedMonth,
+      selectedChartMonth,
+      txFilterType,
+      txSearch,
+      showInactiveAccounts,
+      selectedDonutClass,
+      cloudStatus
+    };
 
     const content = document.getElementById('appContent');
-    if (currentView === 'analytics') content.innerHTML = renderAnalytics();
-    else if (currentView === 'transactions') content.innerHTML = renderTransactions();
-    else if (currentView === 'savings') content.innerHTML = renderSavings();
-    else if (currentView === 'cashflow') content.innerHTML = renderCashFlow();
-    else if (currentView === 'balance') content.innerHTML = renderBalanceSheet();
-    else if (currentView === 'ratios') content.innerHTML = renderRatios();
-    else if (currentView === 'settings') content.innerHTML = renderSettings();
+    if (!content) return;
+    if (currentView === 'analytics') content.innerHTML = VC.renderAnalytics(ctx);
+    else if (currentView === 'transactions') content.innerHTML = VC.renderTransactions(ctx);
+    else if (currentView === 'accounts') content.innerHTML = VC.renderAccounts(ctx);
+    else if (currentView === 'savings') content.innerHTML = VC.renderSavings();
+    else if (currentView === 'portfolio') content.innerHTML = VM.renderPortfolio(ctx);
+    else if (currentView === 'allocation') content.innerHTML = VM.renderAllocation(ctx);
+    else if (currentView === 'recurring') content.innerHTML = VM.renderRecurring();
+    else if (currentView === 'cashflow') content.innerHTML = VM.renderCashFlow(ctx);
+    else if (currentView === 'balance') content.innerHTML = VM.renderBalanceSheet();
+    else if (currentView === 'ratios') content.innerHTML = VM.renderRatios(ctx);
+    else if (currentView === 'settings') content.innerHTML = VM.renderSettings(ctx);
 
+    bindDynamicListeners();
+  }
+
+  function bindDynamicListeners() {
     const searchInput = document.getElementById('txSearchInput');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
@@ -979,20 +215,70 @@
         const next = document.getElementById('txSearchInput');
         if (next) {
           next.focus();
-          next.setSelectionRange(pos, pos);
+          try { next.setSelectionRange(pos, pos); } catch (_) {}
         }
       });
     }
 
-    const importInput = document.getElementById('importJsonInput');
-    if (importInput) {
-      importInput.addEventListener('change', handleImportJson);
+    const togInact = document.getElementById('toggleInactiveAccounts');
+    if (togInact) {
+      togInact.addEventListener('change', (e) => {
+        showInactiveAccounts = !!e.target.checked;
+        render();
+      });
     }
 
-    const settingsInstallBtn = document.getElementById('settingsInstallBtn');
-    if (settingsInstallBtn) {
-      settingsInstallBtn.addEventListener('click', triggerInstallPrompt);
+    const basisSel = document.getElementById('budgetBasisSelect');
+    if (basisSel) {
+      basisSel.addEventListener('change', (e) => {
+        const st = S.get();
+        S.save({ ...st, budgetConfig: { ...st.budgetConfig, basis: e.target.value } });
+        render();
+      });
     }
+
+    const targetInput = document.getElementById('budgetTargetInput');
+    if (targetInput) {
+      targetInput.addEventListener('change', (e) => {
+        const st = S.get();
+        const val = S.parseAmountId(e.target.value);
+        if (val > 0) {
+          S.save({ ...st, budgetConfig: { ...st.budgetConfig, fixedTargetIncome: val } });
+          render();
+        }
+      });
+    }
+
+    document.querySelectorAll('[data-budget-field]').forEach((inp) => {
+      inp.addEventListener('change', (e) => {
+        const key = inp.getAttribute('data-budget-field');
+        const st = S.get();
+        const val = st.budgetConfig.unit === 'RP' ? S.parseAmountId(e.target.value) : S.parseDecimal(e.target.value);
+        S.save({
+          ...st,
+          budgetConfig: {
+            ...st.budgetConfig,
+            preset: 'CUSTOM',
+            allocations: { ...st.budgetConfig.allocations, [key]: Math.max(0, val) }
+          }
+        });
+        render();
+      });
+    });
+
+    const accentPicker = document.getElementById('customAccentPicker');
+    if (accentPicker) {
+      accentPicker.addEventListener('input', (e) => {
+        S.saveTheme({ accentHex: e.target.value });
+        applyTheme();
+      });
+    }
+
+    const importInput = document.getElementById('importJsonInput');
+    if (importInput) importInput.addEventListener('change', handleImportJson);
+
+    const settingsInstallBtn = document.getElementById('settingsInstallBtn');
+    if (settingsInstallBtn) settingsInstallBtn.addEventListener('click', triggerInstallPrompt);
 
     const signInBtn = document.getElementById('btnCloudSignIn');
     if (signInBtn) {
@@ -1000,7 +286,7 @@
         if (!window.NeracaKuCloud) return showToast('Modul cloud belum siap');
         try {
           await window.NeracaKuCloud.signInWithGoogle();
-          showToast('Berhasil masuk ke Google');
+          showToast('Berhasil masuk dengan Google');
         } catch (err) {
           showToast(err && err.message ? err.message : 'Gagal masuk dengan Google');
         }
@@ -1011,7 +297,7 @@
     if (syncNowBtn) {
       syncNowBtn.addEventListener('click', async () => {
         if (!window.NeracaKuCloud) return;
-        const res = await window.NeracaKuCloud.pushFullLocalState(state);
+        const res = await window.NeracaKuCloud.pushFullLocalState(S.get());
         if (!navigator.onLine) showToast('Offline — perubahan masuk antrean lokal');
         else if (res && res.ok) showToast(`Sinkronisasi selesai (${res.synced || 0} data)`);
         else showToast('Sebagian data tertunda, akan dicoba lagi');
@@ -1028,10 +314,46 @@
     }
   }
 
-  // Modals
-  function openQuickAddModal() {
-    const accOpts = state.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
-    const today = jakartaTodayIso();
+  // Natural Language Quick Parser
+  function parseNaturalInput(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return null;
+    const m = clean.match(/(?:rp\s*)?(\d+(?:[.,]\d+)?\s*(?:juta|jt|ribu|rb|k|miliar|m)?)\b/i);
+    if (!m) return null;
+    const amount = S.parseAmountId(m[1]);
+    if (amount <= 0) return null;
+    const lower = clean.toLowerCase();
+    let type = 'EXPENSE';
+    let catId = 'cat_exp_lain';
+    if (/(gaji|bonus|freelance|dapat|terima|pendapatan|hadiah|dividen|kupon|bunga)/.test(lower)) {
+      type = 'INCOME';
+      if (/gaji/.test(lower)) catId = 'cat_inc_gaji';
+      else if (/bonus/.test(lower)) catId = 'cat_inc_bonus';
+      else if (/freelance|proyek/.test(lower)) catId = 'cat_inc_freelance';
+      else if (/dividen|kupon/.test(lower)) catId = 'cat_inc_dividen';
+      else catId = 'cat_inc_lain';
+    } else {
+      if (/(makan|kopi|minum|bakso|nasi|sarapan|jajan|snack|resto|kafe)/.test(lower)) catId = 'cat_exp_makan';
+      else if (/(bensin|bbm|gojek|grab|tol|parkir|kereta|mrt|ojol|transport)/.test(lower)) catId = 'cat_exp_transport';
+      else if (/(stnk)/.test(lower)) catId = 'cat_exp_stnk';
+      else if (/(pbb)/.test(lower)) catId = 'cat_exp_pbb';
+      else if (/(asuransi|premi)/.test(lower)) catId = 'cat_exp_premi';
+      else if (/(listrik|pln|air|pdam|wifi|internet|pulsa|paket|tagihan)/.test(lower)) catId = 'cat_exp_utilitas';
+      else if (/(kos|kontrak|sewa|kpr)/.test(lower)) catId = 'cat_exp_kos';
+      else if (/(belanja|indomaret|alfamart|supermarket|tokped|shopee|baju)/.test(lower)) catId = 'cat_exp_belanja';
+      else if (/(obat|dokter|klinik|rs|apotek|vitamin|sehat)/.test(lower)) catId = 'cat_exp_sehat';
+      else if (/(nonton|bioskop|game|netflix|spotify|hiburan)/.test(lower)) catId = 'cat_exp_hiburan';
+    }
+    const note = clean.replace(m[0], '').replace(/\s{2,}/g, ' ').trim() || (S.getCategory(catId)?.name || 'Transaksi');
+    return { type, amount, catId, note };
+  }
+
+  // Transaction Modal (8 conditional types + locked Master ID + inline + Tambah baru)
+  function openQuickAddModal(prefill = {}) {
+    const st = S.get();
+    const today = S.jakartaTodayIso();
+    let pickedType = prefill.type || 'EXPENSE';
+
     openModal(`
       <div class="row-between">
         <h2 class="section-title" style="margin:0;font-size:1.1rem">Tambah Transaksi</h2>
@@ -1041,119 +363,736 @@
         <label for="nlInput">Input Cepat Bahasa Alami</label>
         <div class="row-gap" style="flex-wrap:nowrap">
           <input class="input" id="nlInput" placeholder="Contoh: makan siang 35rb atau gaji 8,5jt" />
-          <button class="btn btn-surface btn-sm" id="nlParseBtn" type="button" style="white-space:nowrap">Isi</button>
+          <button class="btn btn-surface btn-sm" id="nlParseBtn" type="button">Isi</button>
         </div>
       </div>
-      <div class="chips" id="typeChips">
-        <button class="chip active" data-pick-type="EXPENSE" type="button">Pengeluaran</button>
-        <button class="chip" data-pick-type="INCOME" type="button">Pemasukan</button>
-        <button class="chip" data-pick-type="TRANSFER" type="button">Transfer</button>
-      </div>
       <form id="txForm" class="form-grid">
+        <div class="field span-full">
+          <label for="txTypeSel">Jenis Transaksi</label>
+          <select class="select" id="txTypeSel">
+            ${Object.entries(S.TX_TYPE_META).map(([k, m]) => `<option value="${k}" ${pickedType === k ? 'selected' : ''}>${S.esc(m.label)}</option>`).join('')}
+          </select>
+        </div>
         <div class="field">
-          <label for="txAmount">Nominal (Rp)</label>
-          <input class="input tabular" id="txAmount" inputmode="numeric" placeholder="50.000" required />
+          <label for="txAmount" id="txAmountLbl">Nominal (Rp)</label>
+          <input class="input tabular" id="txAmount" inputmode="numeric" placeholder="50.000" value="${prefill.amount ? prefill.amount.toLocaleString('id-ID') : ''}" required />
         </div>
         <div class="field">
           <label for="txDate">Tanggal</label>
-          <input class="input" id="txDate" type="date" value="${today}" required />
+          <input class="input" id="txDate" type="date" value="${prefill.date || today}" required />
         </div>
-        <div class="field" id="catField">
-          <label for="txCategory">Kategori</label>
-          <select class="select" id="txCategory">${EXPENSE_CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+
+        <div class="field" id="txAccField">
+          <div class="label-row">
+            <label for="txAccount" id="txAccountLabel">Dari Akun</label>
+            <button class="inline-add-link" id="btnInlineAddAcc" type="button">+ Tambah baru</button>
+          </div>
+          <select class="select" id="txAccount">${buildAccountOptions(prefill.accountId || 'acc_bca')}</select>
         </div>
-        <div class="field">
-          <label for="txAccount" id="txAccountLabel">Dari Akun</label>
-          <select class="select" id="txAccount">${accOpts}</select>
-        </div>
-        <div class="field hidden" id="toAccField">
+
+        <div class="field hidden" id="txToAccField">
           <label for="txToAccount">Ke Akun</label>
-          <select class="select" id="txToAccount">${accOpts}</select>
+          <select class="select" id="txToAccount">${buildAccountOptions(prefill.toAccountId || 'acc_seabank')}</select>
         </div>
-        <div class="field" style="grid-column:1 / -1">
+
+        <div class="field" id="txCatField">
+          <div class="label-row">
+            <label for="txCategory">Kategori</label>
+            <button class="inline-add-link" id="btnInlineAddCat" type="button">+ Tambah baru</button>
+          </div>
+          <select class="select" id="txCategory">${buildCategoryOptions(pickedType === 'INCOME' ? 'INCOME' : 'EXPENSE', prefill.categoryId || '')}</select>
+        </div>
+
+        <div class="field hidden" id="txGoalField">
+          <label for="txGoal">Target Tabungan</label>
+          <select class="select" id="txGoal">
+            ${st.goals.filter((g) => g.status !== 'REALIZED').map((g) => `<option value="${S.esc(g.id)}" ${prefill.goalId === g.id ? 'selected' : ''}>${S.esc(g.name)}</option>`).join('') || '<option value="">Belum ada target aktif</option>'}
+          </select>
+        </div>
+
+        <div class="field hidden" id="txTradeDirField">
+          <label for="txTradeDir">Arah Transaksi Investasi</label>
+          <select class="select" id="txTradeDir">
+            <option value="BUY">Beli Aset Investasi</option>
+            <option value="SELL">Jual Aset Investasi</option>
+          </select>
+        </div>
+
+        <div class="field hidden" id="txDebtField">
+          <label for="txDebt">Utang / Pinjaman Tujuan</label>
+          <select class="select" id="txDebt">
+            ${st.debts.map((d) => `<option value="${S.esc(d.id)}">${S.esc(d.name)} (Sisa ${S.formatRpRaw(d.balance)})</option>`).join('')}
+            ${st.accounts.filter((a) => a.group === 'LIABILITY_CARD').map((a) => `<option value="card:${S.esc(a.id)}">${S.esc(a.name)} (PayLater/CC)</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="field hidden" id="txFeeField">
+          <label for="txFee">Bunga / Biaya Admin (Rp)</label>
+          <input class="input tabular" id="txFee" inputmode="numeric" value="0" />
+        </div>
+
+        <div class="field hidden" id="txRecvDirField">
+          <label for="txRecvDir">Status Talangan / Piutang</label>
+          <select class="select" id="txRecvDir">
+            <option value="LEND">Memberi Talangan / Piutang</option>
+            <option value="COLLECT">Terima Pengembalian Piutang</option>
+          </select>
+        </div>
+
+        <div id="inlineAddSlot" class="span-full hidden"></div>
+
+        <div class="field span-full">
           <label for="txNote">Catatan</label>
-          <input class="input" id="txNote" placeholder="Contoh: Kopi & roti pagi" />
+          <input class="input" id="txNote" placeholder="Contoh: Kopi & roti pagi" value="${S.esc(prefill.note || '')}" />
         </div>
-        <button class="btn btn-lime btn-block" style="grid-column:1 / -1" type="submit">Simpan Transaksi</button>
+
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Transaksi</button>
       </form>
     `, (sheet) => {
-      let pickedType = 'EXPENSE';
-      const syncTypeUi = () => {
-        sheet.querySelectorAll('[data-pick-type]').forEach((b) => {
-          b.classList.toggle('active', b.getAttribute('data-pick-type') === pickedType);
-        });
-        const catSel = sheet.querySelector('#txCategory');
-        const catField = sheet.querySelector('#catField');
-        const toAccField = sheet.querySelector('#toAccField');
-        const accLabel = sheet.querySelector('#txAccountLabel');
-        if (pickedType === 'TRANSFER') {
-          catField.classList.add('hidden');
-          toAccField.classList.remove('hidden');
-          accLabel.textContent = 'Dari Akun';
-          const toSel = sheet.querySelector('#txToAccount');
-          if (state.accounts.length > 1 && toSel.value === sheet.querySelector('#txAccount').value) {
-            toSel.selectedIndex = 1;
-          }
-        } else {
-          catField.classList.remove('hidden');
-          toAccField.classList.add('hidden');
-          accLabel.textContent = pickedType === 'INCOME' ? 'Masuk ke Akun' : 'Dari Akun';
-          const list = pickedType === 'INCOME' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-          catSel.innerHTML = list.map((c) => `<option>${esc(c)}</option>`).join('');
+      const typeSel = sheet.querySelector('#txTypeSel');
+      const accLbl = sheet.querySelector('#txAccountLabel');
+      const amtLbl = sheet.querySelector('#txAmountLbl');
+      const catF = sheet.querySelector('#txCatField');
+      const toAccF = sheet.querySelector('#txToAccField');
+      const goalF = sheet.querySelector('#txGoalField');
+      const tradeF = sheet.querySelector('#txTradeDirField');
+      const debtF = sheet.querySelector('#txDebtField');
+      const feeF = sheet.querySelector('#txFeeField');
+      const recvF = sheet.querySelector('#txRecvDirField');
+      const inlineSlot = sheet.querySelector('#inlineAddSlot');
+
+      const syncUi = () => {
+        pickedType = typeSel.value;
+        catF.classList.add('hidden');
+        toAccF.classList.add('hidden');
+        goalF.classList.add('hidden');
+        tradeF.classList.add('hidden');
+        debtF.classList.add('hidden');
+        feeF.classList.add('hidden');
+        recvF.classList.add('hidden');
+        amtLbl.textContent = 'Nominal (Rp)';
+
+        if (pickedType === 'INCOME') {
+          accLbl.textContent = 'Ke Akun';
+          catF.classList.remove('hidden');
+          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions('INCOME', prefill.categoryId || '');
+        } else if (pickedType === 'EXPENSE') {
+          accLbl.textContent = 'Dari Akun (pilih PayLater/CC jika utang)';
+          catF.classList.remove('hidden');
+          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions('EXPENSE', prefill.categoryId || '');
+        } else if (pickedType === 'TRANSFER') {
+          accLbl.textContent = 'Dari Akun';
+          toAccF.classList.remove('hidden');
+        } else if (pickedType === 'GOAL_DEPOSIT') {
+          accLbl.textContent = 'Dari Akun';
+          goalF.classList.remove('hidden');
+        } else if (pickedType === 'GOAL_WITHDRAW') {
+          accLbl.textContent = 'Target Sumber';
+          toAccF.classList.remove('hidden');
+          goalF.classList.remove('hidden');
+        } else if (pickedType === 'INVEST_TRADE') {
+          accLbl.textContent = 'Rekening RDN / Sumber Kas';
+          tradeF.classList.remove('hidden');
+        } else if (pickedType === 'DEBT_PAYMENT') {
+          accLbl.textContent = 'Dari Akun';
+          amtLbl.textContent = 'Bayar Pokok (Rp)';
+          debtF.classList.remove('hidden');
+          feeF.classList.remove('hidden');
+        } else if (pickedType === 'RECEIVABLE') {
+          accLbl.textContent = 'Rekening Kas / Bank';
+          recvF.classList.remove('hidden');
         }
       };
 
-      sheet.querySelectorAll('[data-pick-type]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          pickedType = btn.getAttribute('data-pick-type');
-          syncTypeUi();
+      typeSel.addEventListener('change', syncUi);
+      syncUi();
+
+      // Inline + Tambah baru (Master Akun anti-duplikat case-insensitive)
+      sheet.querySelector('#btnInlineAddAcc').addEventListener('click', () => {
+        inlineSlot.classList.remove('hidden');
+        inlineSlot.innerHTML = `
+          <div class="inline-add-box">
+            <strong class="small">Tambah Master Akun Baru</strong>
+            <div class="form-grid">
+              <input class="input" id="inAccName" placeholder="Nama akun (mis. Bank Permata)" />
+              <select class="select" id="inAccGroup">
+                ${Object.entries(S.ACCOUNT_GROUP_META).map(([k, m]) => `<option value="${k}">${S.esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="row-gap">
+              <button class="btn btn-lime btn-xs" id="inAccSave" type="button">Simpan Akun</button>
+              <button class="btn btn-surface btn-xs" id="inAccCancel" type="button">Batal</button>
+            </div>
+          </div>
+        `;
+        inlineSlot.querySelector('#inAccCancel').addEventListener('click', () => inlineSlot.classList.add('hidden'));
+        inlineSlot.querySelector('#inAccSave').addEventListener('click', () => {
+          const name = inlineSlot.querySelector('#inAccName').value.trim();
+          const group = inlineSlot.querySelector('#inAccGroup').value;
+          if (!name) return showToast('Nama akun wajib diisi');
+          const cur = S.get();
+          if (cur.accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
+            return showToast('Nama akun sudah ada (duplikat)');
+          }
+          const newAcc = { id: S.uid('acc'), name, group, openingBalance: 0, active: true };
+          S.save({ ...cur, isDemo: false, accounts: [...cur.accounts, newAcc] });
+          sheet.querySelector('#txAccount').innerHTML = buildAccountOptions(newAcc.id);
+          sheet.querySelector('#txToAccount').innerHTML = buildAccountOptions(sheet.querySelector('#txToAccount').value);
+          inlineSlot.classList.add('hidden');
+          showToast(`Akun "${name}" ditambahkan`);
+        });
+      });
+
+      // Inline + Tambah baru (Master Kategori anti-duplikat case-insensitive)
+      sheet.querySelector('#btnInlineAddCat').addEventListener('click', () => {
+        const kind = pickedType === 'INCOME' ? 'INCOME' : 'EXPENSE';
+        inlineSlot.classList.remove('hidden');
+        inlineSlot.innerHTML = `
+          <div class="inline-add-box">
+            <strong class="small">Tambah Kategori ${kind === 'INCOME' ? 'Pemasukan' : 'Pengeluaran'}</strong>
+            <div class="form-grid">
+              <input class="input" id="inCatName" placeholder="Nama kategori baru" />
+              <select class="select" id="inCatBucket">
+                ${kind === 'INCOME'
+                  ? '<option value="AKTIF">Pendapatan Aktif</option><option value="PASIF">Pendapatan Pasif</option>'
+                  : '<option value="TETAP">Kebutuhan Tetap</option><option value="VARIABEL">Kebutuhan Variabel</option><option value="DISKRESIONER">Diskresioner</option>'}
+              </select>
+            </div>
+            <div class="row-gap">
+              <button class="btn btn-lime btn-xs" id="inCatSave" type="button">Simpan Kategori</button>
+              <button class="btn btn-surface btn-xs" id="inCatCancel" type="button">Batal</button>
+            </div>
+          </div>
+        `;
+        inlineSlot.querySelector('#inCatCancel').addEventListener('click', () => inlineSlot.classList.add('hidden'));
+        inlineSlot.querySelector('#inCatSave').addEventListener('click', () => {
+          const name = inlineSlot.querySelector('#inCatName').value.trim();
+          const bucket = inlineSlot.querySelector('#inCatBucket').value;
+          if (!name) return showToast('Nama kategori wajib diisi');
+          const cur = S.get();
+          if (cur.categories.some((c) => c.kind === kind && c.name.toLowerCase() === name.toLowerCase())) {
+            return showToast('Kategori sudah ada (duplikat)');
+          }
+          const newCat = { id: S.uid('cat'), name, kind, bucket };
+          S.save({ ...cur, isDemo: false, categories: [...cur.categories, newCat] });
+          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions(kind, newCat.id);
+          inlineSlot.classList.add('hidden');
+          showToast(`Kategori "${name}" ditambahkan`);
         });
       });
 
       sheet.querySelector('#nlParseBtn').addEventListener('click', () => {
         const parsed = parseNaturalInput(sheet.querySelector('#nlInput').value);
-        if (!parsed) {
-          showToast('Tulis nominal dulu, misal: kopi 25rb');
-          return;
-        }
-        pickedType = parsed.type;
-        syncTypeUi();
+        if (!parsed) return showToast('Tulis nominal dulu, misal: kopi 25rb');
+        typeSel.value = parsed.type;
+        syncUi();
         sheet.querySelector('#txAmount').value = parsed.amount.toLocaleString('id-ID');
-        sheet.querySelector('#txCategory').value = parsed.category;
+        sheet.querySelector('#txCategory').value = parsed.catId;
         sheet.querySelector('#txNote').value = parsed.note;
         showToast('Berhasil diisi otomatis!');
       });
 
       sheet.querySelector('#txForm').addEventListener('submit', (e) => {
         e.preventDefault();
-        const amount = parseAmountId(sheet.querySelector('#txAmount').value);
-        if (amount <= 0) {
-          showToast('Nominal harus lebih dari Rp0');
-          return;
-        }
+        const cur = S.get();
+        const amount = S.parseAmountId(sheet.querySelector('#txAmount').value);
+        if (amount <= 0) return showToast('Nominal harus lebih dari Rp0');
         const date = sheet.querySelector('#txDate').value || today;
         const accountId = sheet.querySelector('#txAccount').value;
-        const toAccountId = pickedType === 'TRANSFER' ? sheet.querySelector('#txToAccount').value : null;
-        if (pickedType === 'TRANSFER' && accountId === toAccountId) {
-          showToast('Akun tujuan transfer harus berbeda');
-          return;
-        }
-        const category = pickedType === 'TRANSFER' ? 'Transfer' : sheet.querySelector('#txCategory').value;
+        const toAccountId = ['TRANSFER', 'GOAL_WITHDRAW'].includes(pickedType) ? sheet.querySelector('#txToAccount').value : null;
+        if (pickedType === 'TRANSFER' && accountId === toAccountId) return showToast('Akun tujuan harus berbeda');
+        const goalId = ['GOAL_DEPOSIT', 'GOAL_WITHDRAW'].includes(pickedType) ? sheet.querySelector('#txGoal').value : null;
+        const categoryId = ['INCOME', 'EXPENSE'].includes(pickedType) ? sheet.querySelector('#txCategory').value : null;
+        const category = categoryId ? (S.getCategory(categoryId)?.name || 'Lainnya') : S.TX_TYPE_META[pickedType].short;
         const note = sheet.querySelector('#txNote').value.trim() || category;
 
-        const newTx = { id: uid('tx'), date, type: pickedType, amount, category, note, accountId, toAccountId };
-        const next = {
-          ...state,
-          isDemo: false,
-          transactions: [newTx, ...state.transactions]
-        };
+        const newTx = { id: S.uid('tx'), date, type: pickedType, amount, categoryId, category, note, accountId, toAccountId, goalId };
+        let goals = cur.goals;
+        let debts = cur.debts;
+
+        if (pickedType === 'GOAL_DEPOSIT' && goalId) {
+          goals = cur.goals.map((g) => g.id === goalId ? { ...g, saved: g.saved + amount } : g);
+        } else if (pickedType === 'GOAL_WITHDRAW' && goalId) {
+          goals = cur.goals.map((g) => g.id === goalId ? { ...g, saved: Math.max(0, g.saved - amount) } : g);
+        } else if (pickedType === 'INVEST_TRADE') {
+          newTx.tradeDirection = sheet.querySelector('#txTradeDir').value;
+        } else if (pickedType === 'DEBT_PAYMENT') {
+          const feeAmount = S.parseAmountId(sheet.querySelector('#txFee').value);
+          newTx.principalAmount = amount;
+          newTx.feeAmount = feeAmount;
+          const targetVal = sheet.querySelector('#txDebt').value;
+          if (targetVal.startsWith('card:')) {
+            newTx.toAccountId = targetVal.slice(5);
+          } else {
+            newTx.debtId = targetVal;
+            debts = cur.debts.map((d) => d.id === targetVal ? { ...d, balance: Math.max(0, d.balance - amount) } : d);
+          }
+        } else if (pickedType === 'RECEIVABLE') {
+          newTx.receivableDirection = sheet.querySelector('#txRecvDir').value;
+        }
+
+        S.save({ ...cur, isDemo: false, goals, debts, transactions: [newTx, ...cur.transactions].sort((a, b) => b.date.localeCompare(a.date)) });
+        queueCloud({ collection: 'transactions', id: newTx.id, action: 'upsert', data: newTx });
         selectedMonth = date.slice(0, 7);
         selectedChartMonth = selectedMonth;
-        saveState(next);
-        queueCloud({ collection: 'transactions', id: newTx.id, action: 'upsert', data: newTx });
         closeModal();
         render();
-        showToast(navigator.onLine && cloudStatus.signedIn ? 'Transaksi tersimpan & disinkronkan' : 'Transaksi tersimpan lokal');
+        showToast('Transaksi tersimpan');
+      });
+    });
+  }
+
+  // Account Running-Balance Ledger Modal
+  function openAccountLedgerModal(accId) {
+    const ledger = S.getAccountLedger(accId);
+    if (!ledger.account) return;
+    const isLiab = ledger.account.group === 'LIABILITY_CARD';
+    openModal(`
+      <div class="row-between">
+        <div>
+          <h2 class="section-title" style="margin:0;font-size:1.08rem">Buku Besar: ${S.esc(ledger.account.name)}</h2>
+          <div class="muted small tabular">Saldo Awal: ${S.formatRp(ledger.account.openingBalance)} • Saldo Akhir: <strong>${S.formatRp(ledger.endingBalance)}</strong></div>
+        </div>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <div class="table-scroll">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Keterangan</th>
+              <th class="num">${isLiab ? 'Perubahan Utang' : 'Mutasi'}</th>
+              <th class="num">Saldo Berjalan</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${ledger.rows.length ? ledger.rows.map((r) => `
+              <tr>
+                <td class="tabular" style="white-space:nowrap">${S.esc(S.formatDateShortId(r.tx.date))}</td>
+                <td><strong>${S.esc(r.tx.note || r.tx.category)}</strong><div class="small muted">${S.esc(S.TX_TYPE_META[r.tx.type]?.short || r.tx.type)}</div></td>
+                <td class="num tabular ${r.delta >= 0 ? (isLiab ? 'text-coral' : 'text-lime') : (isLiab ? 'text-lime' : 'text-coral')}">${r.delta >= 0 ? '+' : ''}${S.formatRp(r.delta)}</td>
+                <td class="num tabular"><strong>${S.formatRp(r.runningBalance)}</strong></td>
+              </tr>
+            `).join('') : '<tr><td colspan="4" class="muted" style="text-align:center;padding:20px">Belum ada transaksi pada akun ini.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `, null, true);
+  }
+
+  // Add / Edit Master Account Modal
+  function openAccountModal(editId = null) {
+    const cur = S.get();
+    const existing = editId ? cur.accounts.find((a) => a.id === editId) : null;
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">${existing ? 'Edit Rekening' : 'Tambah Rekening / Akun'}</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <form id="accModalForm" class="form-grid">
+        <div class="field span-full">
+          <label for="accName">Nama Akun</label>
+          <input class="input" id="accName" required value="${S.esc(existing?.name || '')}" placeholder="Contoh: Bank Permata" />
+        </div>
+        <div class="field">
+          <label for="accGroup">Kelompok</label>
+          <select class="select" id="accGroup">
+            ${Object.entries(S.ACCOUNT_GROUP_META).map(([k, m]) => `<option value="${k}" ${(existing?.group || 'BANK') === k ? 'selected' : ''}>${S.esc(m.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="accOpen">Saldo Awal (Rp)</label>
+          <input class="input tabular" id="accOpen" inputmode="numeric" value="${existing ? Math.round(existing.openingBalance).toLocaleString('id-ID') : '0'}" />
+        </div>
+        <label class="toggle-row span-full">
+          <span>Akun Aktif (tampil di pilihan transaksi)</span>
+          <input type="checkbox" id="accActive" ${existing ? (existing.active ? 'checked' : '') : 'checked'} />
+        </label>
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Akun</button>
+      </form>
+    `, (sheet) => {
+      sheet.querySelector('#accModalForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = sheet.querySelector('#accName').value.trim();
+        const group = sheet.querySelector('#accGroup').value;
+        const openingBalance = S.parseAmountId(sheet.querySelector('#accOpen').value);
+        const active = sheet.querySelector('#accActive').checked;
+        if (!name) return showToast('Nama akun wajib diisi');
+        const st = S.get();
+        if (st.accounts.some((a) => a.id !== editId && a.name.toLowerCase() === name.toLowerCase())) {
+          return showToast('Nama akun sudah terdaftar (duplikat)');
+        }
+        const saved = existing
+          ? { ...existing, name, group, openingBalance, active }
+          : { id: S.uid('acc'), name, group, openingBalance, active };
+        const accounts = existing
+          ? st.accounts.map((a) => a.id === editId ? saved : a)
+          : [...st.accounts, saved];
+        S.save({ ...st, isDemo: false, accounts });
+        queueCloud({ collection: 'accounts', id: saved.id, action: 'upsert', data: { name, kind: group === 'RDN' ? 'INVESTASI' : 'KAS', openingBalance } });
+        closeModal(); render(); showToast('Rekening disimpan');
+      });
+    });
+  }
+
+  // Goal Add / Top-up / Realize
+  function openAddGoalModal() {
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">Pos Tabungan / Piutang Baru</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <form id="goalForm" class="form-grid">
+        <div class="field span-full">
+          <label for="gName">Nama Pos</label>
+          <input class="input" id="gName" placeholder="Contoh: Dana Darurat / DP Rumah" required />
+        </div>
+        <div class="field">
+          <label for="gKind">Jenis Pos</label>
+          <select class="select" id="gKind">
+            <option value="EMERGENCY">Dana Darurat (3–12× Pengeluaran)</option>
+            <option value="SINKING_TARGET">Target / Sinking Fund</option>
+            <option value="OTHER_RECEIVABLE">Pos Lainnya / Piutang</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="gStorage">Rekening Penyimpanan</label>
+          <select class="select" id="gStorage">${buildAccountOptions('acc_seabank', ['CASH', 'BANK', 'EWALLET', 'RDN'])}</select>
+        </div>
+        <div class="field">
+          <label for="gTarget">Target (Rp)</label>
+          <input class="input tabular" id="gTarget" inputmode="numeric" required />
+        </div>
+        <div class="field">
+          <label for="gSaved">Sudah Terkumpul (Rp)</label>
+          <input class="input tabular" id="gSaved" inputmode="numeric" value="0" />
+        </div>
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Pos</button>
+      </form>
+    `, (sheet) => {
+      sheet.querySelector('#goalForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = sheet.querySelector('#gName').value.trim();
+        const kind = sheet.querySelector('#gKind').value;
+        const storageAccountId = sheet.querySelector('#gStorage').value;
+        const target = S.parseAmountId(sheet.querySelector('#gTarget').value);
+        const saved = S.parseAmountId(sheet.querySelector('#gSaved').value);
+        if (!name || target <= 0) return showToast('Nama dan target wajib diisi');
+        const st = S.get();
+        const newGoal = { id: S.uid('goal'), name, kind, storageAccountId, target, saved, status: 'ACTIVE' };
+        S.save({ ...st, isDemo: false, goals: [...st.goals, newGoal] });
+        queueCloud({ collection: 'goals', id: newGoal.id, action: 'upsert', data: newGoal });
+        closeModal(); render(); showToast('Pos tabungan ditambahkan');
+      });
+    });
+  }
+
+  function openRealizeGoalModal(goalId) {
+    const st = S.get();
+    const goal = st.goals.find((g) => g.id === goalId);
+    if (!goal) return;
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">Realisasi: ${S.esc(goal.name)}</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <p class="muted small">Saldo terkumpul: <strong class="tabular">${S.formatRp(goal.saved)}</strong>. Pilih perlakuan akuntansi:</p>
+      <form id="realizeForm" class="form-grid">
+        <div class="field span-full">
+          <label for="rMode">Mode Realisasi</label>
+          <select class="select" id="rMode">
+            <option value="CAPITALIZE">Kapitalisasi jadi Aset Tetap (Kekayaan bersih tetap stabil)</option>
+            <option value="CONSUME">Konsumsi (Dicatat sebagai pengeluaran)</option>
+          </select>
+        </div>
+        <button class="btn btn-lime btn-block span-full" type="submit">Proses Realisasi</button>
+      </form>
+    `, (sheet) => {
+      sheet.querySelector('#realizeForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const mode = sheet.querySelector('#rMode').value;
+        const cur = S.get();
+        const goals = cur.goals.map((g) => g.id === goalId ? { ...g, status: 'REALIZED', realizeMode: mode } : g);
+        const fixedAssets = mode === 'CAPITALIZE'
+          ? [...cur.fixedAssets, { id: S.uid('fa'), name: goal.name, value: goal.saved, acquiredDate: S.jakartaTodayIso() }]
+          : cur.fixedAssets;
+        const transactions = mode === 'CONSUME'
+          ? [{
+              id: S.uid('tx'),
+              date: S.jakartaTodayIso(),
+              type: 'EXPENSE',
+              amount: goal.saved,
+              categoryId: 'cat_exp_lain',
+              category: 'Realisasi Target',
+              note: `Realisasi Konsumsi: ${goal.name}`,
+              accountId: goal.storageAccountId || 'acc_bca',
+              toAccountId: null
+            }, ...cur.transactions]
+          : cur.transactions;
+        S.save({ ...cur, isDemo: false, goals, fixedAssets, transactions });
+        closeModal(); render();
+        showToast(mode === 'CAPITALIZE' ? 'Dipindahkan ke Aset Tetap di Neraca' : 'Dicatat sebagai pengeluaran konsumsi');
+      });
+    });
+  }
+
+  // Multi-Instrument Investment Modal
+  function openInvestmentModal(editId = null) {
+    const st = S.get();
+    const ex = editId ? st.investments.find((i) => i.id === editId) : null;
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">${ex ? 'Edit Aset Investasi' : 'Tambah Aset Investasi'}</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <form id="invForm" class="form-grid">
+        <div class="field span-full">
+          <label for="invClass">Kelas Instrumen</label>
+          <select class="select" id="invClass">
+            ${Object.entries(S.INSTRUMENT_META).map(([k, m]) => `<option value="${k}" ${(ex?.instrument || 'REKSADANA') === k ? 'selected' : ''}>${S.esc(m.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field span-full">
+          <label for="invName">Nama Aset / Produk</label>
+          <input class="input" id="invName" required value="${S.esc(ex?.name || '')}" placeholder="Contoh: Sucorinvest Money Market / ORI027 / BBCA" />
+        </div>
+        <div class="field">
+          <label for="invPlatform">Platform / Bank</label>
+          <input class="input" id="invPlatform" value="${S.esc(ex?.platform || '')}" placeholder="Bibit / Stockbit / Pluang / SeaBank" />
+        </div>
+        <div class="field">
+          <label for="invTargetW">Target Rebalancing (%)</label>
+          <input class="input tabular" id="invTargetW" inputmode="decimal" value="${ex?.targetWeightPct ?? 10}" />
+        </div>
+        <div id="invDynamicFields" class="span-full form-grid"></div>
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Instrumen</button>
+      </form>
+    `, (sheet) => {
+      const clsSel = sheet.querySelector('#invClass');
+      const dyn = sheet.querySelector('#invDynamicFields');
+      const renderFields = () => {
+        const cls = clsSel.value;
+        if (cls === 'REKSADANA') {
+          dyn.innerHTML = `
+            <div class="field"><label for="fSub">Jenis Reksa Dana</label><select class="select" id="fSub"><option>Pasar Uang</option><option>Pendapatan Tetap</option><option>Campuran</option><option>Saham</option></select></div>
+            <div class="field"><label for="fUnits">Jumlah Unit</label><input class="input tabular" id="fUnits" inputmode="decimal" value="${ex?.units ?? 0}" /></div>
+            <div class="field"><label for="fAvg">NAB Beli Rata-Rata</label><input class="input tabular" id="fAvg" inputmode="decimal" value="${ex?.avgBuyPrice ?? 0}" /></div>
+            <div class="field"><label for="fCur">NAB Terkini</label><input class="input tabular" id="fCur" inputmode="decimal" value="${ex?.currentPrice ?? 0}" /></div>
+            <div class="field span-full"><label for="fYield">Estimasi Imbal Hasil / thn (%)</label><input class="input tabular" id="fYield" inputmode="decimal" value="${ex?.annualYieldPct ?? 5}" /></div>
+          `;
+        } else if (cls === 'OBLIGASI') {
+          dyn.innerHTML = `
+            <div class="field"><label for="fSub">Seri / Jenis</label><select class="select" id="fSub"><option>ORI</option><option>SBR</option><option>SR</option><option>ST</option><option>FR</option><option>Korporasi</option></select></div>
+            <div class="field"><label for="fPrinc">Pokok (Rp)</label><input class="input tabular" id="fPrinc" inputmode="numeric" value="${ex?.principal ?? 0}" /></div>
+            <div class="field"><label for="fCoup">Kupon / thn (%)</label><input class="input tabular" id="fCoup" inputmode="decimal" value="${ex?.couponRatePct ?? 6.5}" /></div>
+            <div class="field"><label for="fMat">Jatuh Tempo</label><input class="input" id="fMat" type="date" value="${ex?.maturityDate || S.jakartaTodayIso()}" /></div>
+            <label class="toggle-row span-full"><span>Potong estimasi pajak final 10%</span><input type="checkbox" id="fTax" ${ex ? (ex.taxEnabled ? 'checked' : '') : 'checked'} /></label>
+          `;
+        } else if (cls === 'SAHAM') {
+          dyn.innerHTML = `
+            <div class="field"><label for="fTicker">Ticker</label><input class="input" id="fTicker" value="${S.esc(ex?.ticker || '')}" placeholder="BBCA / AAPL" /></div>
+            <div class="field"><label for="fCurr">Mata Uang</label><select class="select" id="fCurr"><option value="IDR" ${(ex?.currency || 'IDR') === 'IDR' ? 'selected' : ''}>IDR (BEI - Lot)</option><option value="USD" ${ex?.currency === 'USD' ? 'selected' : ''}>USD (AS - Fractional)</option></select></div>
+            <div class="field"><label for="fQty">Jumlah Lot / Lembar</label><input class="input tabular" id="fQty" inputmode="decimal" value="${ex?.qty ?? 0}" /></div>
+            <div class="field"><label for="fAvg">Harga Beli Rata-Rata</label><input class="input tabular" id="fAvg" inputmode="decimal" value="${ex?.avgBuyPrice ?? 0}" /></div>
+            <div class="field"><label for="fCur">Harga Pasar Terkini</label><input class="input tabular" id="fCur" inputmode="decimal" value="${ex?.currentPrice ?? 0}" /></div>
+            <div class="field"><label for="fDiv">Dividen / Lembar / thn</label><input class="input tabular" id="fDiv" inputmode="decimal" value="${ex?.annualDividendPerShare ?? 0}" /></div>
+          `;
+        } else if (cls === 'DEPOSITO') {
+          dyn.innerHTML = `
+            <div class="field"><label for="fPrinc">Pokok Deposito (Rp)</label><input class="input tabular" id="fPrinc" inputmode="numeric" value="${ex?.principal ?? 0}" /></div>
+            <div class="field"><label for="fRate">Bunga / thn (%)</label><input class="input tabular" id="fRate" inputmode="decimal" value="${ex?.ratePct ?? 5}" /></div>
+            <div class="field"><label for="fTenor">Tenor (bulan)</label><input class="input tabular" id="fTenor" inputmode="numeric" value="${ex?.tenorMonths ?? 3}" /></div>
+            <div class="field"><label for="fMat">Jatuh Tempo</label><input class="input" id="fMat" type="date" value="${ex?.maturityDate || S.jakartaTodayIso()}" /></div>
+            <label class="toggle-row span-full"><span>Potong estimasi pajak final 20%</span><input type="checkbox" id="fTax" ${ex ? (ex.taxEnabled ? 'checked' : '') : 'checked'} /></label>
+          `;
+        } else if (cls === 'EMAS') {
+          dyn.innerHTML = `
+            <div class="field"><label for="fGrams">Berat (gram)</label><input class="input tabular" id="fGrams" inputmode="decimal" value="${ex?.grams ?? 0}" /></div>
+            <div class="field"><label for="fBuy">Harga Beli / gram (Rp)</label><input class="input tabular" id="fBuy" inputmode="numeric" value="${ex?.buyPricePerGram ?? 0}" /></div>
+            <div class="field span-full"><label for="fSell">Harga Buyback Terkini / gram (Rp)</label><input class="input tabular" id="fSell" inputmode="numeric" value="${ex?.buybackPricePerGram ?? 0}" /></div>
+          `;
+        } else {
+          dyn.innerHTML = `
+            <div class="field"><label for="fSub">Kategori</label><select class="select" id="fSub"><option>Kripto</option><option>JHT / DPLK</option><option>Nilai Tunai Asuransi</option><option>Properti Investasi</option></select></div>
+            <div class="field"><label for="fQty">Kuantitas</label><input class="input tabular" id="fQty" inputmode="decimal" value="${ex?.qty ?? 1}" /></div>
+            <div class="field"><label for="fCost">Modal Pokok (Rp)</label><input class="input tabular" id="fCost" inputmode="numeric" value="${ex?.costBasis ?? 0}" /></div>
+            <div class="field"><label for="fMkt">Nilai Pasar Terkini (Rp)</label><input class="input tabular" id="fMkt" inputmode="numeric" value="${ex?.marketValue ?? 0}" /></div>
+          `;
+        }
+      };
+      clsSel.addEventListener('change', renderFields);
+      renderFields();
+
+      sheet.querySelector('#invForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const cls = clsSel.value;
+        const base = {
+          id: ex?.id || S.uid('inv'),
+          instrument: cls,
+          name: sheet.querySelector('#invName').value.trim(),
+          platform: sheet.querySelector('#invPlatform').value.trim(),
+          targetWeightPct: S.parseDecimal(sheet.querySelector('#invTargetW').value)
+        };
+        if (cls === 'REKSADANA') {
+          Object.assign(base, {
+            subType: sheet.querySelector('#fSub').value,
+            units: S.parseDecimal(sheet.querySelector('#fUnits').value),
+            avgBuyPrice: S.parseDecimal(sheet.querySelector('#fAvg').value),
+            currentPrice: S.parseDecimal(sheet.querySelector('#fCur').value),
+            annualYieldPct: S.parseDecimal(sheet.querySelector('#fYield').value),
+            currency: 'IDR', fxRate: 1
+          });
+        } else if (cls === 'OBLIGASI') {
+          Object.assign(base, {
+            subType: sheet.querySelector('#fSub').value,
+            principal: S.parseAmountId(sheet.querySelector('#fPrinc').value),
+            couponRatePct: S.parseDecimal(sheet.querySelector('#fCoup').value),
+            maturityDate: sheet.querySelector('#fMat').value,
+            taxEnabled: sheet.querySelector('#fTax').checked
+          });
+        } else if (cls === 'SAHAM') {
+          const curr = sheet.querySelector('#fCurr').value;
+          Object.assign(base, {
+            ticker: sheet.querySelector('#fTicker').value.trim().toUpperCase(),
+            currency: curr,
+            isLot: curr === 'IDR',
+            fxRate: curr === 'USD' ? S.get().usdToIdrRate : 1,
+            qty: S.parseDecimal(sheet.querySelector('#fQty').value),
+            avgBuyPrice: S.parseDecimal(sheet.querySelector('#fAvg').value),
+            currentPrice: S.parseDecimal(sheet.querySelector('#fCur').value),
+            annualDividendPerShare: S.parseDecimal(sheet.querySelector('#fDiv').value)
+          });
+        } else if (cls === 'DEPOSITO') {
+          Object.assign(base, {
+            principal: S.parseAmountId(sheet.querySelector('#fPrinc').value),
+            ratePct: S.parseDecimal(sheet.querySelector('#fRate').value),
+            tenorMonths: parseInt(sheet.querySelector('#fTenor').value, 10) || 3,
+            maturityDate: sheet.querySelector('#fMat').value,
+            taxEnabled: sheet.querySelector('#fTax').checked
+          });
+        } else if (cls === 'EMAS') {
+          Object.assign(base, {
+            grams: S.parseDecimal(sheet.querySelector('#fGrams').value),
+            buyPricePerGram: S.parseAmountId(sheet.querySelector('#fBuy').value),
+            buybackPricePerGram: S.parseAmountId(sheet.querySelector('#fSell').value)
+          });
+        } else {
+          Object.assign(base, {
+            subType: sheet.querySelector('#fSub').value,
+            qty: S.parseDecimal(sheet.querySelector('#fQty').value),
+            costBasis: S.parseAmountId(sheet.querySelector('#fCost').value),
+            marketValue: S.parseAmountId(sheet.querySelector('#fMkt').value)
+          });
+        }
+        const cur = S.get();
+        const investments = ex ? cur.investments.map((i) => i.id === ex.id ? base : i) : [...cur.investments, base];
+        S.save({ ...cur, isDemo: false, investments });
+        closeModal(); render(); showToast('Aset investasi disimpan');
+      });
+    });
+  }
+
+  // Recurring & Annual Sinking Fund Modals
+  function openAddRecurringModal() {
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">Tambah Rutin Bulanan</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <form id="recForm" class="form-grid">
+        <div class="field span-full"><label for="recTitle">Nama Transaksi Rutin</label><input class="input" id="recTitle" placeholder="Contoh: Gaji / Kos / Internet" required /></div>
+        <div class="field"><label for="recType">Jenis</label><select class="select" id="recType"><option value="EXPENSE">Pengeluaran</option><option value="INCOME">Pemasukan</option></select></div>
+        <div class="field"><label for="recAmt">Nominal (Rp)</label><input class="input tabular" id="recAmt" inputmode="numeric" required /></div>
+        <div class="field"><label for="recAcc">Akun</label><select class="select" id="recAcc">${buildAccountOptions('acc_bca')}</select></div>
+        <div class="field"><label for="recCat">Kategori</label><select class="select" id="recCat">${buildCategoryOptions('EXPENSE')}</select></div>
+        <div class="field"><label for="recDay">Tanggal Generate (1–28)</label><input class="input tabular" id="recDay" type="number" min="1" max="28" value="1" required /></div>
+        <div class="field"><label for="recEnd">Sampai bulan (opsional)</label><input class="input" id="recEnd" type="month" /></div>
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Jadwal Rutin</button>
+      </form>
+    `, (sheet) => {
+      sheet.querySelector('#recType').addEventListener('change', (e) => {
+        sheet.querySelector('#recCat').innerHTML = buildCategoryOptions(e.target.value);
+      });
+      sheet.querySelector('#recForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const rule = {
+          id: S.uid('rec'),
+          title: sheet.querySelector('#recTitle').value.trim(),
+          type: sheet.querySelector('#recType').value,
+          amount: S.parseAmountId(sheet.querySelector('#recAmt').value),
+          accountId: sheet.querySelector('#recAcc').value,
+          categoryId: sheet.querySelector('#recCat').value,
+          dayOfMonth: Math.min(28, Math.max(1, parseInt(sheet.querySelector('#recDay').value, 10) || 1)),
+          endMonth: sheet.querySelector('#recEnd').value || '',
+          active: true
+        };
+        const cur = S.get();
+        S.save({ ...cur, isDemo: false, recurringRules: [...cur.recurringRules, rule] });
+        S.autoGenerateRecurringForMonth(S.currentMonthKey());
+        closeModal(); render(); showToast('Jadwal rutin disimpan');
+      });
+    });
+  }
+
+  function openAddAnnualModal() {
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">Tambah Tagihan Tahunan</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <form id="annForm" class="form-grid">
+        <div class="field span-full"><label for="annName">Nama Tagihan (pisahkan Pajak STNK vs Premi Asuransi)</label><input class="input" id="annName" placeholder="Contoh: Pajak Tahunan (STNK) / PBB / Premi Asuransi" required /></div>
+        <div class="field"><label for="annAmt">Nominal Tahunan (Rp)</label><input class="input tabular" id="annAmt" inputmode="numeric" required /></div>
+        <div class="field"><label for="annDue">Tanggal Jatuh Tempo</label><input class="input" id="annDue" type="date" value="${S.jakartaTodayIso()}" required /></div>
+        <div class="field"><label for="annCat">Kategori</label><select class="select" id="annCat">${buildCategoryOptions('EXPENSE', 'cat_exp_stnk')}</select></div>
+        <div class="field"><label for="annAcc">Rekening Pembayaran</label><select class="select" id="annAcc">${buildAccountOptions('acc_bca', ['CASH', 'BANK', 'EWALLET'])}</select></div>
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Sinking Fund Tahunan</button>
+      </form>
+    `, (sheet) => {
+      sheet.querySelector('#annForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const bill = {
+          id: S.uid('ann'),
+          name: sheet.querySelector('#annName').value.trim(),
+          annualAmount: S.parseAmountId(sheet.querySelector('#annAmt').value),
+          dueDate: sheet.querySelector('#annDue').value,
+          categoryId: sheet.querySelector('#annCat').value,
+          accountId: sheet.querySelector('#annAcc').value
+        };
+        const cur = S.get();
+        S.save({ ...cur, isDemo: false, annualBills: [...cur.annualBills, bill] });
+        closeModal(); render(); showToast('Tagihan tahunan ditambahkan');
+      });
+    });
+  }
+
+  function openAddDebtModal() {
+    openModal(`
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">Tambah Utang / Pinjaman</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
+      </div>
+      <form id="debtForm" class="form-grid">
+        <div class="field span-full"><label for="dName">Nama Pinjaman / KPR / Cicilan</label><input class="input" id="dName" required /></div>
+        <div class="field"><label for="dBal">Sisa Pokok (Rp)</label><input class="input tabular" id="dBal" inputmode="numeric" required /></div>
+        <div class="field"><label for="dDue">Cicilan Wajib / Bulan (Rp)</label><input class="input tabular" id="dDue" inputmode="numeric" required /></div>
+        <div class="field span-full"><label for="dRate">Bunga / thn (%)</label><input class="input tabular" id="dRate" inputmode="decimal" value="0" /></div>
+        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Utang</button>
+      </form>
+    `, (sheet) => {
+      sheet.querySelector('#debtForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const debt = {
+          id: S.uid('debt'),
+          name: sheet.querySelector('#dName').value.trim(),
+          balance: S.parseAmountId(sheet.querySelector('#dBal').value),
+          monthlyDue: S.parseAmountId(sheet.querySelector('#dDue').value),
+          interestRate: S.parseDecimal(sheet.querySelector('#dRate').value)
+        };
+        const cur = S.get();
+        S.save({ ...cur, isDemo: false, debts: [...cur.debts, debt] });
+        queueCloud({ collection: 'debts', id: debt.id, action: 'upsert', data: debt });
+        closeModal(); render(); showToast('Utang ditambahkan');
       });
     });
   }
@@ -1161,22 +1100,25 @@
   function openMenuModal() {
     openModal(`
       <div class="row-between">
-        <h2 class="section-title" style="margin:0;font-size:1.1rem">Menu NeracaKu</h2>
-        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button" aria-label="Tutup">✕</button>
+        <h2 class="section-title" style="margin:0;font-size:1.08rem">Menu NeracaKu</h2>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
       </div>
       <div class="menu-grid">
+        <button class="menu-tile" data-menu-nav="accounts" type="button">${SVG.wallet}<span>Rekening &amp; Saldo</span></button>
+        <button class="menu-tile" data-menu-nav="savings" type="button">${SVG.target}<span>Tabungan &amp; Pos</span></button>
+        <button class="menu-tile" data-menu-nav="portfolio" type="button">${SVG.pie}<span>Portofolio</span></button>
+        <button class="menu-tile" data-menu-nav="allocation" type="button">${SVG.budget}<span>Alokasi Bulanan</span></button>
+        <button class="menu-tile" data-menu-nav="recurring" type="button">${SVG.repeat}<span>Rutin &amp; Tahunan</span></button>
         <button class="menu-tile" data-menu-nav="cashflow" type="button">${SVG.trend}<span>Arus Kas</span></button>
         <button class="menu-tile" data-menu-nav="balance" type="button">${SVG.scale}<span>Neraca</span></button>
         <button class="menu-tile" data-menu-nav="ratios" type="button">${SVG.ratio}<span>Rasio Sehat</span></button>
-        <button class="menu-tile" data-menu-nav="savings" type="button">${SVG.wallet}<span>Tabungan</span></button>
-        <button class="menu-tile" data-menu-nav="settings" type="button">${SVG.settings}<span>Setelan</span></button>
+        <button class="menu-tile" data-menu-nav="settings" type="button">${SVG.settings}<span>Setelan &amp; Tema</span></button>
       </div>
     `, (sheet) => {
       sheet.querySelectorAll('[data-menu-nav]').forEach((b) => {
         b.addEventListener('click', () => {
           currentView = b.getAttribute('data-menu-nav');
-          closeModal();
-          render();
+          closeModal(); render();
         });
       });
     });
@@ -1189,213 +1131,57 @@
       const curY = Number(selectedMonth.split('-')[0]);
       sheet.innerHTML = `
         <div class="row-between">
-          <button class="icon-btn" id="yrPrev" type="button" aria-label="Tahun sebelumnya">${SVG.chevronLeft}</button>
+          <button class="icon-btn" id="yrPrev" type="button">${SVG.chevronLeft}</button>
           <strong style="font-size:1.1rem" class="tabular">${year}</strong>
-          <button class="icon-btn" id="yrNext" type="button" aria-label="Tahun berikutnya">${SVG.chevronRight}</button>
+          <button class="icon-btn" id="yrNext" type="button">${SVG.chevronRight}</button>
         </div>
         <div class="month-grid">
-          ${MONTHS_ID.map((m, idx) => {
-            const active = year === curY && idx + 1 === curM ? 'active' : '';
-            return `<button class="month-cell ${active}" data-pick-m="${idx + 1}" type="button">${m}</button>`;
-          }).join('')}
+          ${S.MONTHS_ID.map((m, idx) => `<button class="month-cell ${year === curY && idx + 1 === curM ? 'active' : ''}" data-pick-m="${idx + 1}" type="button">${m}</button>`).join('')}
         </div>
         <button class="btn btn-surface btn-block" id="pickToday" type="button">Kembali ke Bulan Ini</button>
       `;
       sheet.querySelector('#yrPrev').addEventListener('click', () => { year--; renderPicker(sheet); });
       sheet.querySelector('#yrNext').addEventListener('click', () => { year++; renderPicker(sheet); });
       sheet.querySelector('#pickToday').addEventListener('click', () => {
-        selectedMonth = currentMonthKey();
+        selectedMonth = S.currentMonthKey();
         selectedChartMonth = selectedMonth;
-        closeModal();
-        render();
+        closeModal(); render();
       });
       sheet.querySelectorAll('[data-pick-m]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const mm = String(btn.getAttribute('data-pick-m')).padStart(2, '0');
-          selectedMonth = `${year}-${mm}`;
+          selectedMonth = `${year}-${String(btn.getAttribute('data-pick-m')).padStart(2, '0')}`;
           selectedChartMonth = selectedMonth;
-          closeModal();
-          render();
+          S.autoGenerateRecurringForMonth(selectedMonth);
+          closeModal(); render();
         });
       });
     };
     openModal('', renderPicker);
   }
 
-  function openAddGoalModal() {
-    openModal(`
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Target Tabungan Baru</h2>
-        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
-      </div>
-      <form id="goalForm" class="form-grid">
-        <div class="field" style="grid-column:1 / -1">
-          <label for="gName">Nama Target</label>
-          <input class="input" id="gName" placeholder="Contoh: Dana Pendidikan" required />
-        </div>
-        <div class="field">
-          <label for="gTarget">Target (Rp)</label>
-          <input class="input tabular" id="gTarget" inputmode="numeric" placeholder="10.000.000" required />
-        </div>
-        <div class="field">
-          <label for="gSaved">Sudah Terkumpul (Rp)</label>
-          <input class="input tabular" id="gSaved" inputmode="numeric" value="0" />
-        </div>
-        <button class="btn btn-lime btn-block" style="grid-column:1 / -1" type="submit">Simpan Target</button>
-      </form>
-    `, (sheet) => {
-      sheet.querySelector('#goalForm').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const name = sheet.querySelector('#gName').value.trim();
-        const target = parseAmountId(sheet.querySelector('#gTarget').value);
-        const saved = parseAmountId(sheet.querySelector('#gSaved').value);
-        if (!name || target <= 0) return showToast('Nama dan target wajib diisi');
-        const newGoal = { id: uid('goal'), name, target, saved };
-        saveState({ ...state, isDemo: false, goals: [...state.goals, newGoal] });
-        queueCloud({ collection: 'goals', id: newGoal.id, action: 'upsert', data: newGoal });
-        closeModal(); render(); showToast('Target ditambahkan');
-      });
-    });
-  }
-
-  function openTopupGoalModal(goalId) {
-    const goal = state.goals.find((g) => g.id === goalId);
-    if (!goal) return;
-    openModal(`
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Setor ke ${esc(goal.name)}</h2>
-        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
-      </div>
-      <form id="topupForm" class="form-grid">
-        <div class="field" style="grid-column:1 / -1">
-          <label for="topupAmt">Nominal Setoran (Rp)</label>
-          <input class="input tabular" id="topupAmt" inputmode="numeric" placeholder="500.000" required />
-        </div>
-        <button class="btn btn-lime btn-block" style="grid-column:1 / -1" type="submit">Simpan Setoran</button>
-      </form>
-    `, (sheet) => {
-      sheet.querySelector('#topupForm').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const amt = parseAmountId(sheet.querySelector('#topupAmt').value);
-        if (amt <= 0) return showToast('Nominal harus > Rp0');
-        const goals = state.goals.map((g) => g.id === goalId ? { ...g, saved: g.saved + amt } : g);
-        const updatedGoal = goals.find((g) => g.id === goalId);
-        saveState({ ...state, isDemo: false, goals });
-        if (updatedGoal) queueCloud({ collection: 'goals', id: updatedGoal.id, action: 'upsert', data: updatedGoal });
-        closeModal(); render(); showToast('Setoran tercatat');
-      });
-    });
-  }
-
-  function openAddAccountModal() {
-    openModal(`
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Akun / Aset Baru</h2>
-        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
-      </div>
-      <form id="accForm" class="form-grid">
-        <div class="field" style="grid-column:1 / -1">
-          <label for="aName">Nama Akun / Investasi</label>
-          <input class="input" id="aName" placeholder="Contoh: Bank Mandiri / Saham BBCA" required />
-        </div>
-        <div class="field">
-          <label for="aKind">Jenis</label>
-          <select class="select" id="aKind">
-            <option value="KAS">Kas &amp; Rekening</option>
-            <option value="INVESTASI">Investasi &amp; Aset</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="aBal">Saldo Awal (Rp)</label>
-          <input class="input tabular" id="aBal" inputmode="numeric" value="0" />
-        </div>
-        <button class="btn btn-lime btn-block" style="grid-column:1 / -1" type="submit">Simpan Akun</button>
-      </form>
-    `, (sheet) => {
-      sheet.querySelector('#accForm').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const name = sheet.querySelector('#aName').value.trim();
-        const kind = sheet.querySelector('#aKind').value;
-        const openingBalance = parseAmountId(sheet.querySelector('#aBal').value);
-        if (!name) return showToast('Nama akun wajib diisi');
-        const newAcc = { id: uid('acc'), name, kind, openingBalance };
-        saveState({ ...state, isDemo: false, accounts: [...state.accounts, newAcc] });
-        queueCloud({ collection: 'accounts', id: newAcc.id, action: 'upsert', data: newAcc });
-        closeModal(); render(); showToast('Akun ditambahkan');
-      });
-    });
-  }
-
-  function openAddDebtModal() {
-    openModal(`
-      <div class="row-between">
-        <h2 class="section-title" style="margin:0">Tambah Utang / Cicilan</h2>
-        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
-      </div>
-      <form id="debtForm" class="form-grid">
-        <div class="field" style="grid-column:1 / -1">
-          <label for="dName">Nama Kewajiban</label>
-          <input class="input" id="dName" placeholder="Contoh: KPR / Kartu Kredit" required />
-        </div>
-        <div class="field">
-          <label for="dBal">Sisa Pokok (Rp)</label>
-          <input class="input tabular" id="dBal" inputmode="numeric" required />
-        </div>
-        <div class="field">
-          <label for="dDue">Cicilan / Bulan (Rp)</label>
-          <input class="input tabular" id="dDue" inputmode="numeric" value="0" />
-        </div>
-        <button class="btn btn-lime btn-block" style="grid-column:1 / -1" type="submit">Simpan Utang</button>
-      </form>
-    `, (sheet) => {
-      sheet.querySelector('#debtForm').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const name = sheet.querySelector('#dName').value.trim();
-        const balance = parseAmountId(sheet.querySelector('#dBal').value);
-        const monthlyDue = parseAmountId(sheet.querySelector('#dDue').value);
-        if (!name || balance <= 0) return showToast('Nama dan sisa pokok wajib diisi');
-        const newDebt = { id: uid('debt'), name, balance, monthlyDue };
-        saveState({ ...state, isDemo: false, debts: [...state.debts, newDebt] });
-        queueCloud({ collection: 'debts', id: newDebt.id, action: 'upsert', data: newDebt });
-        closeModal(); render(); showToast('Kewajiban ditambahkan');
-      });
-    });
-  }
-
-  // Export / Import
+  // Export / Import JSON & CSV
   function downloadFile(name, content, type) {
     const blob = new Blob([content], { type });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
     URL.revokeObjectURL(url);
   }
 
   function exportJson() {
-    downloadFile(`neracaku-backup-${jakartaTodayIso()}.json`, JSON.stringify(state, null, 2), 'application/json');
+    downloadFile(`neracaku-backup-${S.jakartaTodayIso()}.json`, JSON.stringify(S.get(), null, 2), 'application/json');
     showToast('Backup JSON diunduh');
   }
 
   function exportCsv() {
-    const accMap = Object.fromEntries(state.accounts.map((a) => [a.id, a.name]));
+    const st = S.get();
+    const accMap = Object.fromEntries(st.accounts.map((a) => [a.id, a.name]));
     const rows = [['Tanggal', 'Jenis', 'Kategori', 'Catatan', 'Nominal', 'Akun', 'Akun Tujuan']];
-    for (const t of state.transactions) {
-      rows.push([
-        t.date,
-        t.type,
-        t.category,
-        String(t.note || '').replace(/"/g, '""'),
-        t.amount,
-        accMap[t.accountId] || '',
-        accMap[t.toAccountId] || ''
-      ]);
-    }
-    const csv = rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
-    downloadFile(`neracaku-transaksi-${jakartaTodayIso()}.csv`, csv, 'text/csv;charset=utf-8');
+    st.transactions.forEach((t) => {
+      rows.push([t.date, t.type, t.category || '', String(t.note || '').replace(/"/g, '""'), t.amount, accMap[t.accountId] || '', accMap[t.toAccountId] || '']);
+    });
+    downloadFile(`neracaku-transaksi-${S.jakartaTodayIso()}.csv`, rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n'), 'text/csv;charset=utf-8');
     showToast('Ekspor CSV diunduh');
   }
 
@@ -1407,10 +1193,9 @@
       try {
         const parsed = JSON.parse(String(reader.result));
         if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) throw new Error();
-        saveState(parsed);
-        if (cloudStatus.signedIn && window.NeracaKuCloud) {
-          window.NeracaKuCloud.pushFullLocalState(parsed);
-        }
+        const migrated = S.migrate(parsed);
+        S.save(migrated);
+        if (cloudStatus.signedIn && window.NeracaKuCloud) window.NeracaKuCloud.pushFullLocalState(migrated);
         render();
         showToast('Backup berhasil dipulihkan');
       } catch (_) {
@@ -1427,14 +1212,12 @@
     document.getElementById('installBanner')?.classList.remove('hidden');
     document.getElementById('sidebarInstallBtn')?.classList.remove('hidden');
   });
-
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
     document.getElementById('installBanner')?.classList.add('hidden');
     document.getElementById('sidebarInstallBtn')?.classList.add('hidden');
     showToast('NeracaKu terpasang!');
   });
-
   async function triggerInstallPrompt() {
     if (deferredInstallPrompt) {
       deferredInstallPrompt.prompt();
@@ -1442,7 +1225,7 @@
       deferredInstallPrompt = null;
       document.getElementById('installBanner')?.classList.add('hidden');
     } else {
-      showToast('Di Chrome/Edge: klik menu ⋮ → Instal aplikasi / Tambahkan ke layar utama');
+      showToast('Gunakan menu browser: Tambah ke Layar Utama / Instal Aplikasi');
     }
   }
 
@@ -1455,7 +1238,7 @@
     if (navEl) {
       currentView = navEl.getAttribute('data-nav');
       render();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
       return;
     }
 
@@ -1465,39 +1248,34 @@
       if (act === 'open-add') return openQuickAddModal();
       if (act === 'open-menu') return openMenuModal();
       if (act === 'open-month-picker') return openMonthPicker();
+      if (act === 'open-add-account') return openAccountModal(null);
       if (act === 'open-add-goal') return openAddGoalModal();
-      if (act === 'open-add-account') return openAddAccountModal();
+      if (act === 'open-add-investment') return openInvestmentModal(null);
+      if (act === 'open-add-recurring') return openAddRecurringModal();
+      if (act === 'open-add-annual') return openAddAnnualModal();
       if (act === 'open-add-debt') return openAddDebtModal();
       if (act === 'close-modal') return closeModal();
       if (act === 'export-json') return exportJson();
       if (act === 'export-csv') return exportCsv();
-      if (act === 'load-demo') {
-        const prev = state;
-        const demo = buildDemoState();
-        saveState(demo);
-        if (cloudStatus.signedIn && window.NeracaKuCloud) {
-          ['accounts', 'goals', 'debts', 'transactions'].forEach((col) => {
-            (prev[col] || []).forEach((item) => queueCloud({ collection: col, id: item.id, action: 'delete' }));
-          });
-          window.NeracaKuCloud.pushFullLocalState(demo);
+      if (act === 'save-usd-rate') {
+        const val = S.parseAmountId(document.getElementById('usdRateInput')?.value);
+        if (val > 0) {
+          S.save({ ...S.get(), usdToIdrRate: val });
+          render();
+          showToast(`Kurs USD disimpan: ${S.formatRpRaw(val)}`);
         }
-        selectedMonth = currentMonthKey();
+        return;
+      }
+      if (act === 'load-demo') {
+        S.resetToDemo();
+        selectedMonth = S.currentMonthKey();
         selectedChartMonth = selectedMonth;
         render();
         return showToast('Data demo dimuat ulang');
       }
       if (act === 'clear-all') {
-        if (confirm('Hapus semua transaksi, target, dan utang dari perangkat ini?')) {
-          const prev = state;
-          const empty = buildEmptyState();
-          saveState(empty);
-          if (cloudStatus.signedIn && window.NeracaKuCloud) {
-            ['goals', 'debts', 'transactions'].forEach((col) => {
-              (prev[col] || []).forEach((item) => queueCloud({ collection: col, id: item.id, action: 'delete' }));
-            });
-            (prev.accounts || []).forEach((item) => queueCloud({ collection: 'accounts', id: item.id, action: 'delete' }));
-            (empty.accounts || []).forEach((item) => queueCloud({ collection: 'accounts', id: item.id, action: 'upsert', data: item }));
-          }
+        if (confirm('Hapus semua transaksi, target, investasi, dan utang dari perangkat ini?')) {
+          S.resetToEmpty();
           render();
           showToast('Semua data dihapus');
         }
@@ -1507,8 +1285,9 @@
 
     const shiftEl = t.closest('[data-month-shift]');
     if (shiftEl) {
-      selectedMonth = shiftMonth(selectedMonth, Number(shiftEl.getAttribute('data-month-shift')));
+      selectedMonth = S.shiftMonth(selectedMonth, Number(shiftEl.getAttribute('data-month-shift')));
       selectedChartMonth = selectedMonth;
+      S.autoGenerateRecurringForMonth(selectedMonth);
       return render();
     }
 
@@ -1525,144 +1304,199 @@
       return render();
     }
 
-    const filtEl = t.closest('[data-tx-filter]');
-    if (filtEl) {
-      txFilterType = filtEl.getAttribute('data-tx-filter');
+    const donutEl = t.closest('[data-donut-class]');
+    if (donutEl) {
+      const k = donutEl.getAttribute('data-donut-class');
+      selectedDonutClass = selectedDonutClass === k ? null : k;
       return render();
+    }
+
+    const filtEl = t.closest('[data-tx-filter]');
+    if (filtEl) { txFilterType = filtEl.getAttribute('data-tx-filter'); return render(); }
+
+    const ledgerEl = t.closest('[data-open-ledger]');
+    if (ledgerEl) return openAccountLedgerModal(ledgerEl.getAttribute('data-open-ledger'));
+
+    const editAccEl = t.closest('[data-edit-account]');
+    if (editAccEl) return openAccountModal(editAccEl.getAttribute('data-edit-account'));
+
+    const topupAccEl = t.closest('[data-quick-topup]');
+    if (topupAccEl) {
+      const accId = topupAccEl.getAttribute('data-quick-topup');
+      const bal = S.computeAccountBalance(S.getAccount(accId));
+      return openQuickAddModal({
+        type: 'TRANSFER',
+        accountId: 'acc_bca',
+        toAccountId: accId,
+        amount: Math.abs(bal),
+        note: 'Top-Up Tutup Saldo Negatif'
+      });
+    }
+
+    const fixPlEl = t.closest('[data-fix-paylater]');
+    if (fixPlEl) {
+      const accId = fixPlEl.getAttribute('data-fix-paylater');
+      const cur = S.get();
+      const target = cur.transactions.find((x) => x.type === 'EXPENSE' && x.accountId === accId);
+      const card = cur.accounts.find((a) => a.group === 'LIABILITY_CARD' && a.active);
+      if (!target || !card) return showToast('Tidak ada pengeluaran untuk dialihkan ke PayLater');
+      S.save({
+        ...cur,
+        transactions: cur.transactions.map((x) => x.id === target.id ? { ...x, accountId: card.id } : x)
+      });
+      render();
+      return showToast(`Pengeluaran "${target.note}" dialihkan ke ${card.name}`);
     }
 
     const delTxEl = t.closest('[data-del-tx]');
     if (delTxEl) {
       const id = delTxEl.getAttribute('data-del-tx');
-      saveState({ ...state, transactions: state.transactions.filter((x) => x.id !== id) });
+      const cur = S.get();
+      const target = cur.transactions.find((x) => x.id === id);
+      const dismissedPeriods = (target && target.recurringKey)
+        ? [...new Set([...(cur.dismissedPeriods || []), target.recurringKey])]
+        : cur.dismissedPeriods;
+      S.save({ ...cur, dismissedPeriods, transactions: cur.transactions.filter((x) => x.id !== id) });
       queueCloud({ collection: 'transactions', id, action: 'delete' });
       render();
-      return showToast('Transaksi dihapus');
+      return showToast(target?.recurringKey ? 'Transaksi rutin dihapus (tidak akan muncul lagi bulan ini)' : 'Transaksi dihapus');
     }
 
-    const topupEl = t.closest('[data-topup-goal]');
-    if (topupEl) return openTopupGoalModal(topupEl.getAttribute('data-topup-goal'));
+    const topupGoalEl = t.closest('[data-topup-goal]');
+    if (topupGoalEl) {
+      return openQuickAddModal({ type: 'GOAL_DEPOSIT', goalId: topupGoalEl.getAttribute('data-topup-goal'), note: 'Setor Target Tabungan' });
+    }
+
+    const realizeEl = t.closest('[data-realize-goal]');
+    if (realizeEl) return openRealizeGoalModal(realizeEl.getAttribute('data-realize-goal'));
 
     const delGoalEl = t.closest('[data-del-goal]');
     if (delGoalEl) {
       const id = delGoalEl.getAttribute('data-del-goal');
-      saveState({ ...state, goals: state.goals.filter((g) => g.id !== id) });
+      const cur = S.get();
+      S.save({ ...cur, goals: cur.goals.filter((g) => g.id !== id) });
       queueCloud({ collection: 'goals', id, action: 'delete' });
       render();
-      return showToast('Target dihapus');
+      return showToast('Pos dihapus');
+    }
+
+    const editInvEl = t.closest('[data-edit-inv]');
+    if (editInvEl) return openInvestmentModal(editInvEl.getAttribute('data-edit-inv'));
+
+    const delInvEl = t.closest('[data-del-inv]');
+    if (delInvEl) {
+      const id = delInvEl.getAttribute('data-del-inv');
+      const cur = S.get();
+      S.save({ ...cur, investments: cur.investments.filter((i) => i.id !== id) });
+      render();
+      return showToast('Instrumen dihapus');
+    }
+
+    const delRecEl = t.closest('[data-del-recurring]');
+    if (delRecEl) {
+      const id = delRecEl.getAttribute('data-del-recurring');
+      const cur = S.get();
+      S.save({ ...cur, recurringRules: cur.recurringRules.filter((r) => r.id !== id) });
+      render();
+      return showToast('Aturan rutin dihapus');
+    }
+
+    const payAnnEl = t.closest('[data-pay-annual]');
+    if (payAnnEl) {
+      const id = payAnnEl.getAttribute('data-pay-annual');
+      const cur = S.get();
+      const bill = cur.annualBills.find((b) => b.id === id);
+      if (!bill) return;
+      const [y, m, d] = bill.dueDate.split('-').map(Number);
+      const nextDue = `${y + 1}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const newTx = {
+        id: S.uid('tx'),
+        date: S.jakartaTodayIso(),
+        type: 'EXPENSE',
+        amount: bill.annualAmount,
+        categoryId: bill.categoryId || 'cat_exp_stnk',
+        category: S.getCategory(bill.categoryId)?.name || 'Tagihan Tahunan',
+        note: `Pembayaran: ${bill.name}`,
+        accountId: bill.accountId || 'acc_bca',
+        toAccountId: null
+      };
+      S.save({
+        ...cur,
+        isDemo: false,
+        annualBills: cur.annualBills.map((b) => b.id === id ? { ...b, dueDate: nextDue } : b),
+        transactions: [newTx, ...cur.transactions].sort((a, b) => b.date.localeCompare(a.date))
+      });
+      queueCloud({ collection: 'transactions', id: newTx.id, action: 'upsert', data: newTx });
+      render();
+      return showToast(`${bill.name} dibayar & jadwal dimajukan ke ${S.formatDateShortId(nextDue)}`);
+    }
+
+    const delAnnEl = t.closest('[data-del-annual]');
+    if (delAnnEl) {
+      const id = delAnnEl.getAttribute('data-del-annual');
+      const cur = S.get();
+      S.save({ ...cur, annualBills: cur.annualBills.filter((b) => b.id !== id) });
+      render();
+      return showToast('Tagihan tahunan dihapus');
     }
 
     const delDebtEl = t.closest('[data-del-debt]');
     if (delDebtEl) {
       const id = delDebtEl.getAttribute('data-del-debt');
-      saveState({ ...state, debts: state.debts.filter((d) => d.id !== id) });
+      const cur = S.get();
+      S.save({ ...cur, debts: cur.debts.filter((d) => d.id !== id) });
       queueCloud({ collection: 'debts', id, action: 'delete' });
       render();
       return showToast('Utang dihapus');
     }
+
+    const presetEl = t.closest('[data-budget-preset]');
+    if (presetEl) {
+      const p = presetEl.getAttribute('data-budget-preset');
+      const cur = S.get();
+      const allocs = p === '50_30_20'
+        ? { TETAP: 50, VARIABEL: 18, DISKRESIONER: 12, TABUNGAN: 15, CADANGAN: 5 }
+        : p === '40_30_20_10'
+          ? { TETAP: 40, VARIABEL: 20, DISKRESIONER: 10, TABUNGAN: 20, CADANGAN: 10 }
+          : cur.budgetConfig.allocations;
+      S.save({ ...cur, budgetConfig: { ...cur.budgetConfig, preset: p, unit: p === 'CUSTOM' ? cur.budgetConfig.unit : 'PCT', allocations: allocs } });
+      return render();
+    }
+
+    const unitEl = t.closest('[data-budget-unit]');
+    if (unitEl) {
+      const cur = S.get();
+      S.save({ ...cur, budgetConfig: { ...cur.budgetConfig, unit: unitEl.getAttribute('data-budget-unit') } });
+      return render();
+    }
+
+    const modeEl = t.closest('[data-theme-mode]');
+    if (modeEl) { S.saveTheme({ mode: modeEl.getAttribute('data-theme-mode') }); return render(); }
+
+    const accThemeEl = t.closest('[data-theme-accent]');
+    if (accThemeEl) { S.saveTheme({ accentHex: accThemeEl.getAttribute('data-theme-accent') }); return render(); }
+
+    const denEl = t.closest('[data-theme-density]');
+    if (denEl) { S.saveTheme({ density: denEl.getAttribute('data-theme-density') }); return render(); }
+
+    const radEl = t.closest('[data-theme-radius]');
+    if (radEl) { S.saveTheme({ radius: radEl.getAttribute('data-theme-radius') }); return render(); }
   });
 
-  document.getElementById('btnBack').addEventListener('click', () => {
-    currentView = 'analytics';
+  // Topbar controls
+  document.getElementById('btnBack')?.addEventListener('click', () => { currentView = 'analytics'; render(); });
+  document.getElementById('btnPrivacy')?.addEventListener('click', () => {
+    S.saveTheme({ privacy: !S.isPrivate() });
     render();
+    showToast(S.isPrivate() ? 'Mode Privasi aktif (nominal disembunyikan)' : 'Nominal ditampilkan');
   });
-  document.getElementById('installBannerBtn').addEventListener('click', triggerInstallPrompt);
-  document.getElementById('sidebarInstallBtn').addEventListener('click', triggerInstallPrompt);
+  document.getElementById('installBannerBtn')?.addEventListener('click', triggerInstallPrompt);
+  document.getElementById('sidebarInstallBtn')?.addEventListener('click', triggerInstallPrompt);
 
   window.addEventListener('online', updateSyncLabel);
   window.addEventListener('offline', updateSyncLabel);
 
-  // Register Service Worker
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
-  }
-
-  function normalizeRemoteDoc(colName, d) {
-    if (colName === 'accounts') {
-      return {
-        id: d.id,
-        name: String(d.name || 'Akun'),
-        kind: d.kind === 'INVESTASI' ? 'INVESTASI' : 'KAS',
-        openingBalance: Math.round(Number(d.openingBalance) || 0)
-      };
-    }
-    if (colName === 'transactions') {
-      return {
-        id: d.id,
-        date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : jakartaTodayIso(),
-        type: ['INCOME', 'EXPENSE', 'TRANSFER'].includes(d.txType || d.type) ? (d.txType || d.type) : 'EXPENSE',
-        amount: Math.max(0, Math.round(Number(d.amount) || 0)),
-        category: String(d.category || 'Lainnya'),
-        note: String(d.note || ''),
-        accountId: String(d.accountId || ''),
-        toAccountId: d.toAccountId ? String(d.toAccountId) : null
-      };
-    }
-    if (colName === 'goals') {
-      return {
-        id: d.id,
-        name: String(d.name || 'Target'),
-        target: Math.max(0, Math.round(Number(d.target) || 0)),
-        saved: Math.max(0, Math.round(Number(d.saved) || 0))
-      };
-    }
-    if (colName === 'debts') {
-      return {
-        id: d.id,
-        name: String(d.name || 'Utang'),
-        balance: Math.max(0, Math.round(Number(d.balance) || 0)),
-        monthlyDue: Math.max(0, Math.round(Number(d.monthlyDue) || 0))
-      };
-    }
-    return d;
-  }
-
-  function handleRemoteMerge(colName, items) {
-    if (!['accounts', 'transactions', 'goals', 'debts'].includes(colName)) return;
-    const pendingOps = (window.NeracaKuCloud && typeof window.NeracaKuCloud.getPendingOps === 'function')
-      ? window.NeracaKuCloud.getPendingOps().filter((op) => op.collection === colName)
-      : [];
-    const currentList = Array.isArray(state[colName]) ? state[colName] : [];
-
-    // Do not wipe local demo or pending offline data when remote collection is still empty
-    if (items.length === 0 && currentList.length > 0 && (state.isDemo || pendingOps.length > 0)) {
-      return;
-    }
-
-    const byId = new Map();
-    items.forEach((raw) => {
-      const doc = normalizeRemoteDoc(colName, raw);
-      byId.set(doc.id, doc);
-    });
-
-    // Preserve local unsynced pending edits/deletes on top of remote snapshot
-    pendingOps.forEach((op) => {
-      if (op.action === 'delete') {
-        byId.delete(op.id);
-      } else if (op.data) {
-        byId.set(op.id, normalizeRemoteDoc(colName, { id: op.id, ...op.data }));
-      }
-    });
-
-    let merged = Array.from(byId.values());
-    if (colName === 'transactions') {
-      merged.sort((a, b) => b.date.localeCompare(a.date));
-    }
-
-    const prevJson = JSON.stringify(currentList);
-    const nextJson = JSON.stringify(merged);
-    if (prevJson === nextJson && !state.isDemo) return;
-
-    saveState({
-      ...state,
-      isDemo: items.length > 0 ? false : state.isDemo,
-      [colName]: merged
-    });
-    render();
-  }
-
+  // Firebase Firestore Offline-First Merge
   if (window.NeracaKuCloud && typeof window.NeracaKuCloud.init === 'function') {
     window.NeracaKuCloud.init({
       onStateChange(nextStatus) {
@@ -1670,7 +1504,28 @@
         updateSyncLabel();
         if (currentView === 'settings') render();
       },
-      onRemoteMerge: handleRemoteMerge
+      onRemoteMerge(colName, items) {
+        const cur = S.get();
+        if (!['accounts', 'transactions', 'goals', 'debts'].includes(colName)) return;
+        const pendingOps = (window.NeracaKuCloud.getPendingOps ? window.NeracaKuCloud.getPendingOps() : []).filter((op) => op.collection === colName);
+        if (items.length === 0 && (cur[colName] || []).length > 0 && (cur.isDemo || pendingOps.length > 0)) return;
+        const byId = new Map();
+        items.forEach((raw) => byId.set(raw.id, raw));
+        pendingOps.forEach((op) => {
+          if (op.action === 'delete') byId.delete(op.id);
+          else if (op.data) byId.set(op.id, { id: op.id, ...op.data });
+        });
+        const merged = S.migrate({ ...cur, isDemo: items.length > 0 ? false : cur.isDemo, [colName]: Array.from(byId.values()) });
+        S.save(merged);
+        render();
+      }
+    });
+  }
+
+  // Register Service Worker
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     });
   }
 
