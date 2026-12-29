@@ -243,6 +243,9 @@
     };
   }
 
+  // App state (declared before loadState/saveState to avoid TDZ ReferenceError on first visit)
+  let state = null;
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -254,7 +257,9 @@
       }
     } catch (_) {}
     const demo = buildDemoState();
-    saveState(demo);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(demo));
+    } catch (_) {}
     return demo;
   }
 
@@ -266,8 +271,7 @@
     updateSyncLabel();
   }
 
-  // App state
-  let state = loadState();
+  state = loadState();
   let currentView = 'analytics';
   let selectedMonth = currentMonthKey();
   let selectedChartMonth = currentMonthKey();

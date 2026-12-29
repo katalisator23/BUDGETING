@@ -1,9 +1,9 @@
-const CACHE_NAME = 'neracaku-pwa-v1';
+const CACHE_NAME = 'neracaku-pwa-v2';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './app.js',
+  './app.js?v=2',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
