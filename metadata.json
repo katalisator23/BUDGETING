@@ -1,0 +1,6 @@
+{
+  "name": "NeracaKu",
+  "description": "Laporan Keuangan Pribadi offline-first dengan akuntansi double-entry, analitik, tabungan & investasi, pajak Coretax, zakat, dan proyeksi FIRE.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
