@@ -280,8 +280,10 @@
                 badge = `<div class="kpi-badge badge-lime">${SVG.target}</div>`;
                 routeLabel = `${accMap[t.accountId] || 'Akun'} → ${goalMap[t.goalId] || 'Target'}`;
               } else if (t.type === 'GOAL_WITHDRAW') {
-                badge = `<div class="kpi-badge badge-amber">${SVG.target}</div>`;
-                routeLabel = `${goalMap[t.goalId] || 'Target'} → ${accMap[t.toAccountId] || 'Akun'}`;
+                badge = `<div class="kpi-badge ${t.isCapitalizeOutflow ? 'badge-soft' : 'badge-amber'}">${SVG.target}</div>`;
+                routeLabel = t.isCapitalizeOutflow
+                  ? `${goalMap[t.goalId] || 'Target'} → Aset Tetap`
+                  : `${goalMap[t.goalId] || 'Target'} → ${accMap[t.toAccountId] || 'Akun'}`;
               } else if (t.type === 'INVEST_TRADE') {
                 badge = `<div class="kpi-badge badge-soft">${SVG.pie}</div>`;
                 sign = t.tradeDirection === 'SELL' ? '+' : '-';

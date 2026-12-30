@@ -723,6 +723,7 @@
       target: Math.max(0, Math.round(Number(g.target) || 0)),
       saved: Math.max(0, Math.round(Number(g.saved) || 0)),
       status: g.status || 'ACTIVE',
+      ...(g.realizeMode ? { realizeMode: g.realizeMode } : {}),
       profile: g.profile || 'SINGLE',
       monthsMultiplier: Number(g.monthsMultiplier) || 6
     }));
@@ -854,7 +855,11 @@
     }
     if (tx.type === 'GOAL_WITHDRAW') {
       const goal = state.goals.find((g) => g.id === tx.goalId);
-      const storageId = goal?.storageAccountId || tx.toAccountId;
+      const storageId = goal?.storageAccountId || tx.accountId || tx.toAccountId;
+      if (tx.isCapitalizeOutflow || !tx.toAccountId) {
+        if (storageId === acc.id) return isLiab ? amt : -amt;
+        return 0;
+      }
       if (storageId === tx.toAccountId) return 0;
       let d = 0;
       if (storageId === acc.id) d += isLiab ? amt : -amt;
@@ -1142,6 +1147,471 @@
       .sort((a, b) => a.diffDays - b.diffDays);
   }
 
+  // External v2 JSON backup detector & converter (e.g., cadangan-keuangan-*.json)
+  function isExternalV2Backup(parsed) {
+    return Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.v === 2 &&
+      parsed.data &&
+      typeof parsed.data === 'object' &&
+      Array.isArray(parsed.data.tx)
+    );
+  }
+
+  function guessAccountGroupFromName(name) {
+    const n = String(name || '');
+    if (/paylater|kredivo|kartu kredit|\bcc\b/i.test(n)) return 'LIABILITY_CARD';
+    if (/shopee|gopay|ovo|dana|linkaja/i.test(n)) return 'EWALLET';
+    if (/tunai|cash|dompet|kas/i.test(n)) return 'CASH';
+    if (/rdn|bibit|pluang|stockbit|bareksa|ajaib/i.test(n)) return 'RDN';
+    return 'BANK';
+  }
+
+  function normalizeV2AccountKey(name) {
+    const clean = String(name || '').trim().toLowerCase();
+    if (!clean) return '';
+    if (clean === 'tunai' || clean === 'cash' || clean === 'dompet') return 'dompet tunai';
+    if (clean === 'spaylater' || clean === 'shopee paylater') return 'spaylater';
+    if (clean === 'gopaylater') return 'gopay later';
+    if (clean === 'jago') return 'bank jago';
+    if (clean === 'cimb') return 'cimb niaga';
+    return clean;
+  }
+
+  function titleCaseId(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (s.toUpperCase() === s && s.length <= 4) return s.toUpperCase();
+    return s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
+  }
+
+  function mapV2CategoryBucket(groupCode, kind) {
+    const g = String(groupCode || '').toLowerCase();
+    if (kind === 'INCOME') return g === 'pasif' ? 'PASIF' : 'AKTIF';
+    if (g === 'tetap') return 'TETAP';
+    if (g === 'gaya') return 'DISKRESIONER';
+    return 'VARIABEL';
+  }
+
+  function inspectBackupJson(parsed) {
+    if (isExternalV2Backup(parsed)) {
+      const d = parsed.data;
+      const delSet = new Set(Object.keys(d.del && typeof d.del === 'object' ? d.del : {}));
+      const validTx = (d.tx || []).filter((t) => t && !delSet.has(t.id));
+      const acctNames = new Set();
+      validTx.forEach((t) => {
+        if (String(t.p || '').trim()) acctNames.add(String(t.p).trim().toUpperCase());
+        if (String(t.p2 || '').trim()) acctNames.add(String(t.p2).trim().toUpperCase());
+      });
+      (Array.isArray(d.accts) ? d.accts : []).forEach((a) => {
+        if (a && a.n) acctNames.add(String(a.n).trim().toUpperCase());
+      });
+      const months = [...new Set(validTx.map((t) => String(t.d || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort();
+      return {
+        format: 'EXTERNAL_V2',
+        exportedAt: parsed.at || '',
+        txCount: validTx.length,
+        accountCount: acctNames.size,
+        goalCount: Array.isArray(d.goals) ? d.goals.filter((g) => g && !delSet.has(g.id)).length : 0,
+        debtCount: Array.isArray(d.debts) ? d.debts.filter((x) => x && !delSet.has(x.id)).length : 0,
+        annualCount: Array.isArray(d.ins) ? d.ins.filter((x) => x && !delSet.has(x.id)).length : 0,
+        investmentCount: Array.isArray(d.assets) ? d.assets.filter((x) => x && !delSet.has(x.id)).length : 0,
+        periodFrom: months[0] || '',
+        periodTo: months[months.length - 1] || '',
+        deletedCount: delSet.size
+      };
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
+      const months = [...new Set(parsed.transactions.map((t) => String(t.date || '').slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort();
+      return {
+        format: 'NERACAKU_NATIVE',
+        exportedAt: '',
+        txCount: parsed.transactions.length,
+        accountCount: parsed.accounts.filter((a) => a && a.active !== false).length,
+        goalCount: Array.isArray(parsed.goals) ? parsed.goals.length : 0,
+        debtCount: Array.isArray(parsed.debts) ? parsed.debts.length : 0,
+        annualCount: Array.isArray(parsed.annualBills) ? parsed.annualBills.length : 0,
+        investmentCount: Array.isArray(parsed.investments) ? parsed.investments.length : 0,
+        periodFrom: months[0] || '',
+        periodTo: months[months.length - 1] || '',
+        deletedCount: 0
+      };
+    }
+    return null;
+  }
+
+  function importExternalV2Backup(parsed, currentState, mode = 'merge') {
+    if (!isExternalV2Backup(parsed)) throw new Error('Format JSON v2 tidak valid');
+    const d = parsed.data;
+    const delSet = new Set(Object.keys(d.del && typeof d.del === 'object' ? d.del : {}));
+    const useMerge = mode === 'merge' && currentState && !currentState.isDemo;
+
+    // 1. Master Accounts
+    const baseAccounts = useMerge
+      ? currentState.accounts.map((a) => ({ ...a }))
+      : PRESET_ACCOUNTS.map((a) => ({ ...a, openingBalance: 0, active: false }));
+    const accByKey = new Map();
+    baseAccounts.forEach((a) => {
+      accByKey.set(normalizeV2AccountKey(a.name), a);
+      if (a.id === 'acc_cash') accByKey.set('tunai', a);
+      if (a.id === 'acc_jago') accByKey.set('jago', a);
+      if (a.id === 'acc_cimb') accByKey.set('cimb', a);
+      if (a.id === 'acc_spaylater') accByKey.set('spaylater', a);
+      if (a.id === 'acc_gopaylater') accByKey.set('gopaylater', a);
+    });
+    const touchedAccIds = new Set();
+
+    function resolveAccountId(rawName) {
+      const clean = String(rawName || '').trim();
+      if (!clean) return '';
+      const key = normalizeV2AccountKey(clean);
+      const found = accByKey.get(key) || accByKey.get(clean.toLowerCase());
+      if (found) {
+        found.active = true;
+        touchedAccIds.add(found.id);
+        return found.id;
+      }
+      const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      const created = {
+        id: `acc_imp_${slug || uid('x')}`,
+        name: titleCaseId(clean),
+        group: guessAccountGroupFromName(clean),
+        openingBalance: 0,
+        active: true
+      };
+      baseAccounts.push(created);
+      accByKey.set(key, created);
+      accByKey.set(clean.toLowerCase(), created);
+      touchedAccIds.add(created.id);
+      return created.id;
+    }
+
+    (Array.isArray(d.accts) ? d.accts : []).forEach((a) => {
+      if (!a || delSet.has(a.id) || !a.n) return;
+      const id = resolveAccountId(a.n);
+      if (id && Number.isFinite(Number(a.b || a.openingBalance))) {
+        const targetAcc = baseAccounts.find((x) => x.id === id);
+        if (targetAcc && (!useMerge || targetAcc.openingBalance === 0)) {
+          targetAcc.openingBalance = Math.round(Number(a.b ?? a.openingBalance) || 0);
+        }
+      }
+    });
+
+    // 2. Master Categories
+    const categories = useMerge
+      ? currentState.categories.map((c) => ({ ...c }))
+      : DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+    const ensureCategory = (rawName, kind, groupCode) => {
+      const clean = String(rawName || '').trim();
+      if (!clean || clean === '-' || clean === 'PEMBELIAN TARGET' || clean === 'TABUNGAN') {
+        return kind === 'INCOME' ? 'cat_inc_lain' : 'cat_exp_lain';
+      }
+      const up = clean.toUpperCase();
+      if (kind === 'INCOME') {
+        if (up === 'GAJI') return 'cat_inc_gaji';
+        if (up === 'ADDITIONAL' || up === 'LAIN-LAIN' || up === 'LAINNYA') return 'cat_inc_lain';
+        if (up === 'BONUS') return 'cat_inc_bonus';
+        if (up === 'DIVIDEN') return 'cat_inc_dividen';
+      } else {
+        if (up === 'MAKAN') return 'cat_exp_makan';
+        if (up === 'BELANJA') return 'cat_exp_belanja';
+        if (up === 'HIBURAN') return 'cat_exp_hiburan';
+        if (up === 'STNK' || /stnk/i.test(up)) return 'cat_exp_stnk';
+        if (up === 'PBB') return 'cat_exp_pbb';
+        if (/asuransi|premi/i.test(up)) return 'cat_exp_premi';
+        if (/servis/i.test(up)) return 'cat_exp_servis';
+        if (up === 'LAIN-LAIN' || up === 'LAINNYA' || up === 'KEBUTUHAN LAIN') return 'cat_exp_lain';
+      }
+      const existing = categories.find((c) => c.kind === kind && c.name.toLowerCase() === clean.toLowerCase());
+      if (existing) return existing.id;
+      const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      const newCat = {
+        id: `cat_imp_${kind === 'INCOME' ? 'inc' : 'exp'}_${slug}`,
+        name: titleCaseId(clean),
+        kind,
+        bucket: mapV2CategoryBucket(groupCode, kind)
+      };
+      categories.push(newCat);
+      return newCat.id;
+    };
+
+    // 3. Pre-scan valid transactions for goal deposits & fg realizations
+    const validRawTx = (d.tx || []).filter((t) => t && t.id && !delSet.has(t.id));
+    const goalDepositSum = {};
+    const goalPrimaryAccount = {};
+    const goalRealizeTx = {};
+    validRawTx.forEach((t) => {
+      if (t.t === 'out' && t.goal) {
+        const amt = Math.max(0, Math.round(Number(t.a) || 0));
+        goalDepositSum[t.goal] = (goalDepositSum[t.goal] || 0) + amt;
+        if (t.p && !goalPrimaryAccount[t.goal]) goalPrimaryAccount[t.goal] = resolveAccountId(t.p);
+      }
+      if (t.t === 'tf' && t.fg) {
+        goalRealizeTx[t.fg] = t;
+      }
+    });
+
+    // 4. Goals & Fixed Assets
+    const goalMap = new Map();
+    if (useMerge) {
+      currentState.goals.forEach((g) => {
+        if (!delSet.has(g.id)) goalMap.set(g.id, { ...g });
+      });
+    }
+    const fixedAssetMap = new Map();
+    if (useMerge) {
+      currentState.fixedAssets.forEach((fa) => {
+        if (!delSet.has(fa.id)) fixedAssetMap.set(fa.id, { ...fa });
+      });
+    }
+
+    (Array.isArray(d.goals) ? d.goals : []).forEach((g) => {
+      if (!g || !g.id || delSet.has(g.id)) return;
+      const deposits = goalDepositSum[g.id] || 0;
+      const realized = goalRealizeTx[g.id] || null;
+      const saved = Math.max(Math.round(Number(g.nw) || 0), deposits, realized ? Math.round(Number(realized.a) || 0) : 0);
+      const isRealized = Boolean(g.done || realized);
+      const storageAccountId = goalPrimaryAccount[g.id] || resolveAccountId('SEABANK') || 'acc_bca';
+      const isEmergency = /darurat/i.test(g.n || '') || g.kind === 'darurat';
+      const isRecv = /piutang|talangan/i.test(g.n || '') || g.kind === 'piutang';
+
+      goalMap.set(g.id, {
+        id: g.id,
+        name: String(g.n || 'Target'),
+        kind: isEmergency ? 'EMERGENCY' : (isRecv ? 'OTHER_RECEIVABLE' : 'SINKING_TARGET'),
+        storageAccountId,
+        target: Math.max(0, Math.round(Number(g.tg) || saved)),
+        saved,
+        status: isRealized ? 'REALIZED' : 'ACTIVE',
+        realizeMode: realized ? 'CAPITALIZE' : undefined,
+        profile: d.prof && d.prof.fam ? 'FAMILY' : 'SINGLE',
+        monthsMultiplier: d.prof && d.prof.fam ? 12 : 6
+      });
+
+      if (realized) {
+        const faVal = Math.max(0, Math.round(Number(realized.a) || saved));
+        if (faVal > 0) {
+          fixedAssetMap.set(`fa_${g.id}`, {
+            id: `fa_${g.id}`,
+            name: String(realized.desc || g.n || 'Aset Tetap'),
+            value: faVal,
+            acquiredDate: /^\d{4}-\d{2}-\d{2}$/.test(realized.d || '') ? realized.d : jakartaTodayIso()
+          });
+        }
+      }
+    });
+
+    // 5. Debts
+    const debtMap = new Map();
+    if (useMerge) {
+      currentState.debts.forEach((x) => {
+        if (!delSet.has(x.id)) debtMap.set(x.id, { ...x });
+      });
+    }
+    (Array.isArray(d.debts) ? d.debts : []).forEach((x) => {
+      if (!x || !x.id || delSet.has(x.id)) return;
+      const monthlyDue = Math.max(0, Math.round(Number(x.cic) || 0));
+      const months = Math.max(0, Math.round(Number(x.m) || 0));
+      const principalRaw = Number(x.v) > 0
+        ? Number(x.v)
+        : (Number(x.acct) > 0 ? Number(x.acct) : monthlyDue * months);
+      debtMap.set(x.id, {
+        id: x.id,
+        name: String(x.n || 'Utang'),
+        balance: Math.max(0, Math.round(principalRaw || 0)),
+        monthlyDue,
+        interestRate: Number(x.r) || 0
+      });
+    });
+
+    // 6. Annual Bills (data.ins -> Sinking Fund Tahunan, separating STNK vs Premi Asuransi)
+    const annualMap = new Map();
+    if (useMerge) {
+      currentState.annualBills.forEach((b) => {
+        if (!delSet.has(b.id)) annualMap.set(b.id, { ...b });
+      });
+    }
+    (Array.isArray(d.ins) ? d.ins : []).forEach((b) => {
+      if (!b || !b.id || delSet.has(b.id)) return;
+      const name = String(b.n || 'Tagihan Tahunan').replace(/premi\s*stnk/gi, 'Pajak Tahunan (STNK)');
+      const isStnk = /stnk|pajak/i.test(name);
+      const isServis = /servis|oli/i.test(name);
+      const isPbb = /pbb/i.test(name);
+      const categoryId = isStnk ? 'cat_exp_stnk' : (isServis ? 'cat_exp_servis' : (isPbb ? 'cat_exp_pbb' : 'cat_exp_premi'));
+      const payAcc = touchedAccIds.has('acc_bca')
+        ? 'acc_bca'
+        : (Array.from(touchedAccIds)[0] || 'acc_bca');
+      annualMap.set(b.id, {
+        id: b.id,
+        name,
+        categoryId,
+        annualAmount: Math.max(0, Math.round(Number(b.up || b.pr || 0))),
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(b.d || '') ? b.d : jakartaTodayIso(),
+        accountId: payAcc,
+        notes: String(b.k || '').trim()
+      });
+    });
+
+    // 7. Transactions
+    const txMap = new Map();
+    if (useMerge) {
+      currentState.transactions.forEach((t) => {
+        if (!delSet.has(t.id)) txMap.set(t.id, { ...t });
+      });
+    }
+    const debtById = Object.fromEntries(Array.from(debtMap.values()).map((x) => [x.id, x]));
+    const goalById = Object.fromEntries(Array.from(goalMap.values()).map((g) => [g.id, g]));
+
+    validRawTx.forEach((t) => {
+      const amt = Math.max(0, Math.round(Number(t.a) || 0));
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(t.d || '') ? t.d : jakartaTodayIso();
+      const desc = String(t.desc || '').trim();
+
+      if (t.t === 'tf' && t.fg) {
+        // Goal Realization -> Capitalize as Fixed Asset (deduct from goal's storage account without inflating expense or Net Worth)
+        const goal = goalById[t.fg];
+        const storageId = goal?.storageAccountId || resolveAccountId('SEABANK') || 'acc_bca';
+        txMap.set(t.id, {
+          id: t.id,
+          date,
+          type: 'GOAL_WITHDRAW',
+          amount: amt,
+          categoryId: null,
+          category: 'Pembelian Target',
+          note: desc ? `Kapitalisasi Aset: ${desc}` : 'Kapitalisasi Target ke Aset Tetap',
+          accountId: storageId,
+          toAccountId: null,
+          goalId: t.fg,
+          isCapitalizeOutflow: true
+        });
+        return;
+      }
+
+      if (t.t === 'tf') {
+        const fromId = resolveAccountId(t.p);
+        const toId = resolveAccountId(t.p2);
+        if (!fromId || !toId || fromId === toId) return;
+        txMap.set(t.id, {
+          id: t.id,
+          date,
+          type: 'TRANSFER',
+          amount: amt,
+          categoryId: null,
+          category: 'Mutasi / Transfer',
+          note: desc && desc.toUpperCase() !== 'TF' ? desc : 'Mutasi / Transfer',
+          accountId: fromId,
+          toAccountId: toId
+        });
+        return;
+      }
+
+      if (t.t === 'in') {
+        const accId = resolveAccountId(t.p) || Array.from(touchedAccIds)[0] || 'acc_bca';
+        const catId = ensureCategory(t.c, 'INCOME', t.g);
+        const catObj = categories.find((c) => c.id === catId);
+        let note = desc || catObj?.name || 'Pemasukan';
+        if (t.ld && !/\(pinjaman\)/i.test(note)) {
+          note = `${note} (Pinjaman${debtById[t.ld] ? `: ${debtById[t.ld].name}` : ''})`;
+        }
+        txMap.set(t.id, {
+          id: t.id,
+          date,
+          type: 'INCOME',
+          amount: amt,
+          categoryId: catId,
+          category: catObj ? catObj.name : 'Pemasukan Lainnya',
+          note,
+          accountId: accId,
+          toAccountId: null
+        });
+        return;
+      }
+
+      if (t.t === 'out' && t.goal) {
+        const accId = resolveAccountId(t.p) || goalById[t.goal]?.storageAccountId || 'acc_bca';
+        txMap.set(t.id, {
+          id: t.id,
+          date,
+          type: 'GOAL_DEPOSIT',
+          amount: amt,
+          categoryId: null,
+          category: 'Setor Target',
+          note: desc || `Setor Target: ${goalById[t.goal]?.name || 'Tabungan'}`,
+          accountId: accId,
+          toAccountId: null,
+          goalId: t.goal
+        });
+        return;
+      }
+
+      if (t.t === 'out') {
+        const accId = resolveAccountId(t.p) || Array.from(touchedAccIds)[0] || 'acc_bca';
+        const catId = ensureCategory(t.c, 'EXPENSE', t.g);
+        const catObj = categories.find((c) => c.id === catId);
+        txMap.set(t.id, {
+          id: t.id,
+          date,
+          type: 'EXPENSE',
+          amount: amt,
+          categoryId: catId,
+          category: catObj ? catObj.name : 'Pengeluaran Lainnya',
+          note: desc || catObj?.name || 'Pengeluaran',
+          accountId: accId,
+          toAccountId: null
+        });
+      }
+    });
+
+    // 8. Budget Allocation Lines (pick latest month)
+    let budgetConfig = useMerge ? { ...currentState.budgetConfig } : { ...buildEmptyState().budgetConfig };
+    const lines = Array.isArray(d.lines) ? d.lines : [];
+    const lineMonths = [...new Set(lines.map((l) => l && l.m).filter((m) => /^\d{4}-\d{2}$/.test(m || '')))].sort();
+    if (lineMonths.length) {
+      const latestLineMonth = lineMonths[lineMonths.length - 1];
+      const latestLines = lines.filter((l) => l && l.m === latestLineMonth && l.k === 'pct');
+      if (latestLines.length) {
+        const alloc = { TETAP: 0, VARIABEL: 0, DISKRESIONER: 0, TABUNGAN: 0, CADANGAN: 0 };
+        latestLines.forEach((l) => {
+          const n = String(l.n || '').toUpperCase();
+          const v = Math.max(0, Number(l.v) || 0);
+          if (n === 'TABUNGAN' || n === 'INVESTASI') alloc.TABUNGAN += v;
+          else if (n === 'HIBURAN') alloc.DISKRESIONER += v;
+          else if (n === 'DANA DARURAT' || n === 'CADANGAN' || n === 'LAIN-LAIN') alloc.CADANGAN += v;
+          else if (n === 'TETAP' || n === 'CICILAN') alloc.TETAP += v;
+          else alloc.VARIABEL += v;
+        });
+        budgetConfig = {
+          ...budgetConfig,
+          preset: 'CUSTOM',
+          unit: 'PCT',
+          allocations: alloc
+        };
+      }
+    }
+
+    // 9. Preserve investments, recurringRules, usdToIdrRate
+    const investments = useMerge ? currentState.investments.map((i) => ({ ...i })) : [];
+    const recurringRules = useMerge ? currentState.recurringRules.map((r) => ({ ...r })) : [];
+
+    return migrateState({
+      schemaVersion: 4,
+      isDemo: false,
+      accounts: baseAccounts,
+      categories,
+      debts: Array.from(debtMap.values()),
+      goals: Array.from(goalMap.values()),
+      investments,
+      fixedAssets: Array.from(fixedAssetMap.values()),
+      recurringRules,
+      dismissedPeriods: useMerge ? [...(currentState.dismissedPeriods || [])] : [],
+      annualBills: Array.from(annualMap.values()),
+      budgetConfig,
+      usdToIdrRate: useMerge ? currentState.usdToIdrRate : 16200,
+      transactions: Array.from(txMap.values()).sort((a, b) => b.date.localeCompare(a.date))
+    });
+  }
+
   window.NeracaKuState = {
     STORAGE_KEY,
     MONTHS_ID,
@@ -1157,6 +1627,9 @@
     resetToDemo: () => { saveState(buildDemoState()); return state; },
     resetToEmpty: () => { saveState(buildEmptyState()); return state; },
     migrate: migrateState,
+    isExternalV2Backup,
+    inspectBackupJson,
+    importExternalV2Backup,
     getTheme: () => themePrefs,
     saveTheme: saveThemePrefs,
     isPrivate: () => privacyMode,

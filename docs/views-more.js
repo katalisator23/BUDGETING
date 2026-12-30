@@ -649,13 +649,13 @@
 
       <section class="card">
         <h2 class="section-title" style="margin:0">Cadangan &amp; Ekspor Data</h2>
-        <p class="muted small" style="margin:6px 0 12px">Simpan salinan JSON lengkap atau CSV transaksi untuk Excel / Google Sheets.</p>
+        <p class="muted small" style="margin:6px 0 12px">Simpan salinan JSON/CSV, atau impor &amp; sinkronkan file <strong>backup NeracaKu</strong> maupun <strong>JSON v2</strong> (<code>cadangan-keuangan-*.json</code>) dari aplikasi lain.</p>
         <div class="row-gap">
           <button class="btn btn-surface btn-sm" data-action="export-json" type="button">Ekspor JSON</button>
           <button class="btn btn-surface btn-sm" data-action="export-csv" type="button">Ekspor CSV</button>
-          <label class="btn btn-surface btn-sm" style="cursor:pointer">
-            Impor JSON
-            <input id="importJsonInput" type="file" accept="application/json" style="display:none" />
+          <label class="btn btn-lime btn-sm" style="cursor:pointer">
+            Impor / Sinkronkan JSON
+            <input id="importJsonInput" type="file" accept=".json,application/json" style="display:none" />
           </label>
           <button class="btn btn-surface btn-sm" id="settingsInstallBtn" type="button">Instal Aplikasi</button>
         </div>

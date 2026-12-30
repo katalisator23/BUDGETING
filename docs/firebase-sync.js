@@ -17,6 +17,7 @@
   let sdk = null; // { app, auth, db, fns }
   let currentUser = null;
   let unsubscribers = [];
+  let knownRemoteIds = { accounts: new Set(), transactions: new Set(), goals: new Set(), debts: new Set() };
   let isSyncing = false;
   let lastSyncTime = null;
   let lastError = null;
@@ -127,9 +128,12 @@
       const ref = fsMod.collection(db, 'users', uid, colName);
       const unsub = fsMod.onSnapshot(ref, (snap) => {
         const items = [];
+        const idSet = new Set();
         snap.forEach((d) => {
+          idSet.add(d.id);
           items.push({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) });
         });
+        knownRemoteIds[colName] = idSet;
         if (onRemoteMergeCb) onRemoteMergeCb(colName, items);
         if (!snap.metadata.fromCache && navigator.onLine) {
           lastSyncTime = timeLabel();
@@ -156,27 +160,30 @@
     }
   }
 
-  async function writeOpToCloud(uid, op) {
-    const { db, fsMod } = await ensureSdk();
-    const docId = sanitizeId(op.id);
-    const ref = fsMod.doc(db, 'users', uid, op.collection, docId);
-    if (op.action === 'delete') {
-      await fsMod.deleteDoc(ref);
-      return;
+  function todayJakartaIso() {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date());
+    } catch (_) {
+      return new Date().toISOString().slice(0, 10);
     }
-    const existingSnap = await fsMod.getDoc(ref);
-    const nowTs = fsMod.serverTimestamp();
+  }
+
+  function buildCloudBody(op, nowTs) {
     if (op.collection === 'accounts') {
-      const body = {
+      return {
         name: String(op.data.name || 'Akun').trim().slice(0, 100),
-        kind: op.data.kind === 'INVESTASI' ? 'INVESTASI' : 'KAS',
+        kind: (op.data.kind === 'INVESTASI' || op.data.group === 'RDN') ? 'INVESTASI' : 'KAS',
         openingBalance: Math.round(Number(op.data.openingBalance) || 0),
         updatedAt: nowTs
       };
-      if (existingSnap.exists()) await fsMod.updateDoc(ref, body);
-      else await fsMod.setDoc(ref, { userId: uid, ...body, createdAt: nowTs });
-    } else if (op.collection === 'transactions') {
-      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(op.data.date || '') ? op.data.date : '2026-12-28';
+    }
+    if (op.collection === 'transactions') {
+      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(op.data.date || '') ? op.data.date : todayJakartaIso();
       const safeType = ['INCOME', 'EXPENSE', 'TRANSFER'].includes(op.data.type) ? op.data.type : 'EXPENSE';
       const body = {
         date: safeDate,
@@ -184,31 +191,47 @@
         amount: Math.max(0, Math.round(Number(op.data.amount) || 0)),
         category: String(op.data.category || 'Lainnya').trim().slice(0, 80),
         note: String(op.data.note || '').trim().slice(0, 300),
-        accountId: sanitizeId(op.data.accountId),
+        accountId: sanitizeId(op.data.accountId || 'acc_bca'),
         updatedAt: nowTs
       };
       if (op.data.toAccountId) body.toAccountId = sanitizeId(op.data.toAccountId);
-      if (existingSnap.exists()) await fsMod.updateDoc(ref, body);
-      else await fsMod.setDoc(ref, { userId: uid, ...body, createdAt: nowTs });
-    } else if (op.collection === 'goals') {
-      const body = {
+      return body;
+    }
+    if (op.collection === 'goals') {
+      return {
         name: String(op.data.name || 'Target').trim().slice(0, 100),
         target: Math.max(0, Math.round(Number(op.data.target) || 0)),
         saved: Math.max(0, Math.round(Number(op.data.saved) || 0)),
         updatedAt: nowTs
       };
-      if (existingSnap.exists()) await fsMod.updateDoc(ref, body);
-      else await fsMod.setDoc(ref, { userId: uid, ...body, createdAt: nowTs });
-    } else if (op.collection === 'debts') {
-      const body = {
+    }
+    if (op.collection === 'debts') {
+      return {
         name: String(op.data.name || 'Utang').trim().slice(0, 100),
         balance: Math.max(0, Math.round(Number(op.data.balance) || 0)),
         monthlyDue: Math.max(0, Math.round(Number(op.data.monthlyDue) || 0)),
         updatedAt: nowTs
       };
-      if (existingSnap.exists()) await fsMod.updateDoc(ref, body);
-      else await fsMod.setDoc(ref, { userId: uid, ...body, createdAt: nowTs });
     }
+    return null;
+  }
+
+  async function writeOpToCloud(uid, op) {
+    const { db, fsMod } = await ensureSdk();
+    const docId = sanitizeId(op.id);
+    const ref = fsMod.doc(db, 'users', uid, op.collection, docId);
+    if (op.action === 'delete') {
+      await fsMod.deleteDoc(ref);
+      knownRemoteIds[op.collection]?.delete(docId);
+      return;
+    }
+    const existingSnap = await fsMod.getDoc(ref);
+    const nowTs = fsMod.serverTimestamp();
+    const body = buildCloudBody(op, nowTs);
+    if (!body) return;
+    if (existingSnap.exists()) await fsMod.updateDoc(ref, body);
+    else await fsMod.setDoc(ref, { userId: uid, ...body, createdAt: nowTs });
+    knownRemoteIds[op.collection]?.add(docId);
   }
 
   async function flushPending() {
@@ -224,14 +247,48 @@
     emitStatus();
     const remaining = [];
     let synced = 0;
+    const CHUNK = 350;
     try {
-      for (const op of queue) {
-        try {
-          await writeOpToCloud(currentUser.uid, op);
-          synced++;
-        } catch (err) {
-          remaining.push(op);
-          lastError = err && err.message ? err.message : 'Sebagian data gagal dikirim.';
+      const { db, fsMod } = await ensureSdk();
+      for (let i = 0; i < queue.length; i += CHUNK) {
+        const chunk = queue.slice(i, i + CHUNK);
+        if (typeof fsMod.writeBatch === 'function') {
+          try {
+            const batch = fsMod.writeBatch(db);
+            const nowTs = fsMod.serverTimestamp();
+            for (const op of chunk) {
+              const docId = sanitizeId(op.id);
+              const ref = fsMod.doc(db, 'users', currentUser.uid, op.collection, docId);
+              if (op.action === 'delete') {
+                batch.delete(ref);
+              } else {
+                const body = buildCloudBody(op, nowTs);
+                if (!body) continue;
+                const exists = knownRemoteIds[op.collection]?.has(docId);
+                if (exists) batch.update(ref, body);
+                else batch.set(ref, { userId: currentUser.uid, ...body, createdAt: nowTs });
+              }
+            }
+            await batch.commit();
+            chunk.forEach((op) => {
+              const docId = sanitizeId(op.id);
+              if (op.action === 'delete') knownRemoteIds[op.collection]?.delete(docId);
+              else knownRemoteIds[op.collection]?.add(docId);
+            });
+            synced += chunk.length;
+            continue;
+          } catch (_) {
+            // Fallback to individual getDoc+setDoc/updateDoc when remote existence differs from cache
+          }
+        }
+        for (const op of chunk) {
+          try {
+            await writeOpToCloud(currentUser.uid, op);
+            synced++;
+          } catch (err) {
+            remaining.push(op);
+            lastError = err && err.message ? err.message : 'Sebagian data gagal dikirim.';
+          }
         }
       }
       savePending(remaining);
@@ -246,11 +303,19 @@
   }
 
   async function pushFullLocalState(localState) {
-    if (!localState) return;
-    (localState.accounts || []).forEach((a) => enqueue({ collection: 'accounts', id: a.id, action: 'upsert', data: a }));
-    (localState.goals || []).forEach((g) => enqueue({ collection: 'goals', id: g.id, action: 'upsert', data: g }));
-    (localState.debts || []).forEach((d) => enqueue({ collection: 'debts', id: d.id, action: 'upsert', data: d }));
-    (localState.transactions || []).slice(0, 100).forEach((t) => enqueue({ collection: 'transactions', id: t.id, action: 'upsert', data: t }));
+    if (!localState) return { ok: false, synced: 0, pending: 0 };
+    const queueMap = new Map();
+    loadPending().forEach((item) => queueMap.set(`${item.collection}/${item.id}`, item));
+    const pushItem = (collection, data) => {
+      if (!data || !data.id) return;
+      queueMap.set(`${collection}/${data.id}`, { collection, id: data.id, action: 'upsert', data, queuedAt: Date.now() });
+    };
+    (localState.accounts || []).forEach((a) => pushItem('accounts', a));
+    (localState.goals || []).forEach((g) => pushItem('goals', g));
+    (localState.debts || []).forEach((d) => pushItem('debts', d));
+    (localState.transactions || []).forEach((t) => pushItem('transactions', t));
+    savePending(Array.from(queueMap.values()));
+    emitStatus();
     return flushPending();
   }
 

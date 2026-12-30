@@ -1185,6 +1185,125 @@
     showToast('Ekspor CSV diunduh');
   }
 
+  function formatPeriodLabel(fromYm, toYm) {
+    if (!fromYm) return '—';
+    if (!toYm || fromYm === toYm) return S.formatMonthFull(fromYm);
+    return `${S.formatMonthShort(fromYm)} ${fromYm.slice(0, 4)} – ${S.formatMonthShort(toYm)} ${toYm.slice(0, 4)}`;
+  }
+
+  function applyImportedState(nextState, info) {
+    S.save(nextState);
+    const latestYm = S.getLatestTxMonth();
+    if (latestYm) {
+      selectedMonth = latestYm;
+      selectedChartMonth = latestYm;
+    }
+    closeModal();
+    currentView = 'analytics';
+    render();
+    if (cloudStatus.signedIn && window.NeracaKuCloud) {
+      showToast(`Impor berhasil (${nextState.transactions.length} tx). Menyinkronkan ke cloud...`);
+      window.NeracaKuCloud.pushFullLocalState(nextState).then((res) => {
+        if (res && res.ok) showToast(`Sinkronisasi selesai (${res.synced || 0} data terkirim)`);
+        else if (!navigator.onLine) showToast('Tersimpan lokal — akan disinkronkan saat online');
+        else showToast(`Sebagian data tertunda (${res?.pending || 0}), akan dicoba ulang`);
+      });
+    } else {
+      const extra = info && info.format === 'EXTERNAL_V2' ? ' • Login Google di Setelan untuk sync ke HP' : '';
+      showToast(`Berhasil diimpor: ${nextState.transactions.length} transaksi${extra}`);
+    }
+  }
+
+  function openImportPreviewModal(parsed, info, fileName) {
+    const cur = S.get();
+    const isV2 = info.format === 'EXTERNAL_V2';
+    const badgeLabel = isV2 ? 'Format JSON v2 (Eksternal)' : 'Backup NeracaKu';
+    const defaultMergeHint = cur.isDemo
+      ? 'Saat ini aplikasi masih memuat <strong>Data Demo</strong> — disarankan pilih <strong>Ganti Semua Data</strong> agar data demo tidak tercampur.'
+      : 'Pilih <strong>Gabungkan / Sinkronkan</strong> untuk mempertahankan data yang sudah ada, atau <strong>Ganti Semua Data</strong> untuk mengganti seluruh isi.';
+
+    openModal(`
+      <div class="row-between">
+        <div>
+          <h2 class="section-title" style="margin:0;font-size:1.08rem">Pratinjau Impor &amp; Sinkronisasi</h2>
+          <div class="muted small" style="margin-top:2px">${S.esc(fileName || 'backup.json')}</div>
+        </div>
+        <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <div class="row-gap" style="margin-top:2px">
+        <span class="status-pill status-sehat">${S.esc(badgeLabel)}</span>
+        <span class="status-pill status-netral">Periode: ${S.esc(formatPeriodLabel(info.periodFrom, info.periodTo))}</span>
+      </div>
+      <div class="grid-2" style="gap:8px">
+        <div class="card" style="padding:12px">
+          <div class="small muted">Transaksi</div>
+          <strong class="tabular" style="font-size:1.15rem">${info.txCount.toLocaleString('id-ID')}</strong>
+        </div>
+        <div class="card" style="padding:12px">
+          <div class="small muted">Akun Aktif</div>
+          <strong class="tabular" style="font-size:1.15rem">${info.accountCount}</strong>
+        </div>
+        <div class="card" style="padding:12px">
+          <div class="small muted">Target / Pos Tabungan</div>
+          <strong class="tabular" style="font-size:1.15rem">${info.goalCount}</strong>
+        </div>
+        <div class="card" style="padding:12px">
+          <div class="small muted">Utang / Tagihan Tahunan</div>
+          <strong class="tabular" style="font-size:1.15rem">${info.debtCount} / ${info.annualCount}</strong>
+        </div>
+      </div>
+      <p class="muted small" style="margin:0">${defaultMergeHint}</p>
+      ${isV2 ? '<p class="muted small" style="margin:0">• Target yang sudah dibeli otomatis dipindahkan ke <strong>Aset Tetap</strong> di Neraca (tanpa double counting).<br/>• Tagihan STNK dipisah ke kategori <strong>Pajak Tahunan (STNK)</strong>.<br/>• Data terhapus di file lama otomatis diabaikan.</p>' : ''}
+      <div class="form-grid" style="margin-top:4px">
+        <button class="btn ${cur.isDemo ? 'btn-surface' : 'btn-lime'} btn-block" id="btnConfirmImportMerge" type="button">Gabungkan / Sinkronkan</button>
+        <button class="btn ${cur.isDemo ? 'btn-lime' : 'btn-danger'} btn-block" id="btnConfirmImportReplace" type="button">Ganti Semua Data</button>
+      </div>
+    `, (sheet) => {
+      sheet.querySelector('#btnConfirmImportMerge').addEventListener('click', () => {
+        try {
+          const curState = S.get();
+          if (isV2) {
+            applyImportedState(S.importExternalV2Backup(parsed, curState, 'merge'), info);
+          } else {
+            const incoming = S.migrate(parsed);
+            const mergeById = (a, b) => {
+              const m = new Map();
+              (a || []).forEach((x) => x && x.id && m.set(x.id, x));
+              (b || []).forEach((x) => x && x.id && m.set(x.id, x));
+              return Array.from(m.values());
+            };
+            const base = curState.isDemo ? incoming : S.migrate({
+              ...curState,
+              isDemo: false,
+              accounts: mergeById(curState.accounts, incoming.accounts),
+              categories: mergeById(curState.categories, incoming.categories),
+              debts: mergeById(curState.debts, incoming.debts),
+              goals: mergeById(curState.goals, incoming.goals),
+              investments: mergeById(curState.investments, incoming.investments),
+              fixedAssets: mergeById(curState.fixedAssets, incoming.fixedAssets),
+              recurringRules: mergeById(curState.recurringRules, incoming.recurringRules),
+              annualBills: mergeById(curState.annualBills, incoming.annualBills),
+              transactions: mergeById(curState.transactions, incoming.transactions)
+            });
+            applyImportedState(base, info);
+          }
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Gagal menggabungkan data');
+        }
+      });
+
+      sheet.querySelector('#btnConfirmImportReplace').addEventListener('click', () => {
+        try {
+          const curState = S.get();
+          const next = isV2 ? S.importExternalV2Backup(parsed, curState, 'replace') : S.migrate(parsed);
+          applyImportedState(next, info);
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Gagal memulihkan data');
+        }
+      });
+    });
+  }
+
   function handleImportJson(e) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1192,14 +1311,13 @@
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) throw new Error();
-        const migrated = S.migrate(parsed);
-        S.save(migrated);
-        if (cloudStatus.signedIn && window.NeracaKuCloud) window.NeracaKuCloud.pushFullLocalState(migrated);
-        render();
-        showToast('Backup berhasil dipulihkan');
+        const info = S.inspectBackupJson(parsed);
+        if (!info) throw new Error('Format JSON tidak dikenali');
+        openImportPreviewModal(parsed, info, file.name);
       } catch (_) {
-        showToast('File JSON tidak valid');
+        showToast('File JSON tidak valid atau format belum didukung');
+      } finally {
+        e.target.value = '';
       }
     };
     reader.readAsText(file);
@@ -1509,8 +1627,37 @@
         if (!['accounts', 'transactions', 'goals', 'debts'].includes(colName)) return;
         const pendingOps = (window.NeracaKuCloud.getPendingOps ? window.NeracaKuCloud.getPendingOps() : []).filter((op) => op.collection === colName);
         if (items.length === 0 && (cur[colName] || []).length > 0 && (cur.isDemo || pendingOps.length > 0)) return;
+        const localById = new Map();
+        (cur[colName] || []).forEach((item) => { if (item && item.id) localById.set(item.id, item); });
         const byId = new Map();
-        items.forEach((raw) => byId.set(raw.id, raw));
+        items.forEach((raw) => {
+          const prev = localById.get(raw.id);
+          if (prev) {
+            // Preserve richer v4 local metadata that Firestore schema doesn't store
+            byId.set(raw.id, {
+              ...raw,
+              ...(prev.type && ['GOAL_DEPOSIT', 'GOAL_WITHDRAW', 'INVEST_TRADE', 'DEBT_PAYMENT', 'RECEIVABLE'].includes(prev.type) ? { type: prev.type, txType: prev.type } : {}),
+              ...(prev.categoryId ? { categoryId: prev.categoryId } : {}),
+              ...(prev.goalId ? { goalId: prev.goalId } : {}),
+              ...(prev.isCapitalizeOutflow ? { isCapitalizeOutflow: true } : {}),
+              ...(prev.principalAmount !== undefined ? { principalAmount: prev.principalAmount } : {}),
+              ...(prev.feeAmount !== undefined ? { feeAmount: prev.feeAmount } : {}),
+              ...(prev.debtId ? { debtId: prev.debtId } : {}),
+              ...(prev.tradeDirection ? { tradeDirection: prev.tradeDirection } : {}),
+              ...(prev.receivableDirection ? { receivableDirection: prev.receivableDirection } : {}),
+              ...(prev.recurringKey ? { recurringKey: prev.recurringKey } : {}),
+              ...(prev.group ? { group: prev.group } : {}),
+              ...(prev.active !== undefined ? { active: prev.active } : {}),
+              ...(prev.kind ? { kind: prev.kind } : {}),
+              ...(prev.storageAccountId ? { storageAccountId: prev.storageAccountId } : {}),
+              ...(prev.status ? { status: prev.status } : {}),
+              ...(prev.realizeMode ? { realizeMode: prev.realizeMode } : {}),
+              ...(prev.interestRate !== undefined ? { interestRate: prev.interestRate } : {})
+            });
+          } else {
+            byId.set(raw.id, raw);
+          }
+        });
         pendingOps.forEach((op) => {
           if (op.action === 'delete') byId.delete(op.id);
           else if (op.data) byId.set(op.id, { id: op.id, ...op.data });
