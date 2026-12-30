@@ -105,21 +105,193 @@
     `;
   }
 
+  function buildStreamPath(points, baselineYs) {
+    // Creates a smooth symmetric cubic bezier closed polygon between upper points and lower baselineYs
+    const smoothLine = (pts, reverse = false) => {
+      const list = reverse ? [...pts].reverse() : pts;
+      let d = '';
+      for (let i = 0; i < list.length; i++) {
+        const [x, y] = list[i];
+        if (i === 0) {
+          d += `${reverse ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
+        } else {
+          const [px, py] = list[i - 1];
+          const cx = (px + x) / 2;
+          d += ` C${cx.toFixed(1)},${py.toFixed(1)} ${cx.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)}`;
+        }
+      }
+      return d;
+    };
+    return `${smoothLine(points, false)} ${smoothLine(baselineYs, true)} Z`;
+  }
+
+  function renderSegmentedGauge(savingsRate) {
+    const segCount = 24;
+    const cx = 66, cy = 66, rOut = 58, rIn = 46;
+    const hasRate = Number.isFinite(savingsRate);
+    const clamped = hasRate ? Math.max(0, Math.min(100, savingsRate)) : 0;
+    const litCount = hasRate ? Math.round((clamped / 100) * segCount) : 0;
+    const palette = ['#FF5C77', '#FFC93C', '#1CE08A', '#8B6BFF'];
+    let ticks = '';
+    for (let i = 0; i < segCount; i++) {
+      const angle = ((i / segCount) * 300 - 240) * (Math.PI / 180);
+      const x1 = cx + Math.cos(angle) * rIn;
+      const y1 = cy + Math.sin(angle) * rIn;
+      const x2 = cx + Math.cos(angle) * rOut;
+      const y2 = cy + Math.sin(angle) * rOut;
+      let stroke = 'rgba(255,255,255,0.10)';
+      if (i < litCount) {
+        const pIdx = Math.min(palette.length - 1, Math.floor((i / segCount) * palette.length));
+        stroke = palette[pIdx];
+      }
+      ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="5" stroke-linecap="round" />`;
+    }
+    const displayVal = hasRate
+      ? `${clamped.toLocaleString('id-ID', { maximumFractionDigits: 0 })}%`
+      : '—';
+    const subLabel = hasRate ? (savingsRate < 0 ? 'Defisit' : 'Tabungan') : 'N/A';
+    return `
+      <div class="gauge-wrap">
+        <svg viewBox="0 0 132 132" width="132" height="132" aria-label="Rasio tabungan">
+          ${ticks}
+        </svg>
+        <div class="gauge-center">
+          <div class="gauge-val tabular">${S.esc(displayVal)}</div>
+          <div class="gauge-sub">${S.esc(subLabel)}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderStreamRibbonChart(months, activeBar) {
+    const W = 540, H = 190, midY = 95, padX = 18;
+    const step = (W - padX * 2) / Math.max(1, months.length - 1);
+    const xs = months.map((_, i) => padX + i * step);
+    const totals = months.map((m) => Math.max(0, m.income) + Math.max(0, m.expense) + Math.max(0, m.savings) + Math.max(0, m.loan));
+    const maxHalf = Math.max(500_000, ...totals) / 2;
+    const scale = (v) => (Math.max(0, v) / maxHalf) * (midY - 22);
+
+    // Layer order (centered mirror stream like reference image):
+    // Upper half: Masuk (mint) + Pinjaman (violet)
+    // Lower half: Keluar (coral) + Tabungan (amber)
+    const layers = [
+      { key: 'income', color: '#1CE08A', vals: months.map((m) => m.income), dir: -1 },
+      { key: 'loan', color: '#8B6BFF', vals: months.map((m) => m.loan), dir: -1 },
+      { key: 'savings', color: '#FFC93C', vals: months.map((m) => m.savings), dir: 1 },
+      { key: 'expense', color: '#FF5C77', vals: months.map((m) => m.expense), dir: 1 }
+    ];
+
+    const stackPos = months.map(() => 0);
+    const stackNeg = months.map(() => 0);
+    const paths = layers.map((ly) => {
+      const upper = [];
+      const lower = [];
+      for (let i = 0; i < months.length; i++) {
+        const h = Math.max(4, scale(ly.vals[i])); // slight floor so ribbons stay visually fluid
+        if (ly.dir < 0) {
+          const base = midY - stackNeg[i];
+          const top = base - h;
+          upper.push([xs[i], top]);
+          lower.push([xs[i], base]);
+          stackNeg[i] += h;
+        } else {
+          const base = midY + stackPos[i];
+          const bot = base + h;
+          upper.push([xs[i], base]);
+          lower.push([xs[i], bot]);
+          stackPos[i] += h;
+        }
+      }
+      return `<path d="${buildStreamPath(upper, lower)}" fill="${ly.color}" fill-opacity="0.92"></path>`;
+    });
+
+    const activeIdx = Math.max(0, months.findIndex((m) => m.ym === activeBar.ym));
+    const ax = xs[activeIdx];
+    const barSum = Math.max(1, activeBar.income + activeBar.expense + activeBar.savings + activeBar.loan);
+    const pct = (v) => Math.min(100, Math.round((v / barSum) * 100));
+
+    return `
+      <div class="stream-svg-box">
+        <svg viewBox="0 0 ${W} ${H}" width="100%" height="186" preserveAspectRatio="none" role="img" aria-label="Grafik aliran arus kas 6 bulan">
+          <line x1="${padX}" y1="${midY}" x2="${W - padX}" y2="${midY}" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+          ${paths.join('')}
+          <line x1="${ax.toFixed(1)}" y1="12" x2="${ax.toFixed(1)}" y2="${H - 12}" stroke="rgba(255,255,255,0.8)" stroke-width="1.5" stroke-dasharray="4 4" />
+          <circle cx="${ax.toFixed(1)}" cy="${midY}" r="9" fill="#050507" stroke="#FFFFFF" stroke-width="2.5"></circle>
+          <circle cx="${ax.toFixed(1)}" cy="${midY}" r="3.5" fill="#C6F865"></circle>
+        </svg>
+        <div class="stream-months-row">
+          ${months.map((m) => `
+            <button class="stream-month-btn ${m.ym === activeBar.ym ? 'active' : ''}" data-chart-month="${S.esc(m.ym)}" type="button">${S.esc(m.label)}</button>
+          `).join('')}
+        </div>
+      </div>
+      <div class="stream-legend-bars">
+        <div class="stream-legend-item">
+          <div class="stream-legend-top"><span><span class="kpi-dot" style="background:var(--pop-mint)"></span> Masuk</span><strong class="tabular">${S.formatRpCompact(activeBar.income)}</strong></div>
+          <div class="stream-legend-track"><div class="stream-legend-fill" style="width:${pct(activeBar.income)}%;background:var(--pop-mint)"></div></div>
+        </div>
+        <div class="stream-legend-item">
+          <div class="stream-legend-top"><span><span class="kpi-dot" style="background:var(--pop-coral)"></span> Keluar</span><strong class="tabular">${S.formatRpCompact(activeBar.expense)}</strong></div>
+          <div class="stream-legend-track"><div class="stream-legend-fill" style="width:${pct(activeBar.expense)}%;background:var(--pop-coral)"></div></div>
+        </div>
+        <div class="stream-legend-item">
+          <div class="stream-legend-top"><span><span class="kpi-dot" style="background:var(--pop-amber)"></span> Tabungan</span><strong class="tabular">${S.formatRpCompact(activeBar.savings)}</strong></div>
+          <div class="stream-legend-track"><div class="stream-legend-fill" style="width:${pct(activeBar.savings)}%;background:var(--pop-amber)"></div></div>
+        </div>
+        <div class="stream-legend-item">
+          <div class="stream-legend-top"><span><span class="kpi-dot" style="background:var(--pop-violet)"></span> Pinjaman</span><strong class="tabular">${S.formatRpCompact(activeBar.loan)}</strong></div>
+          <div class="stream-legend-track"><div class="stream-legend-fill" style="width:${pct(activeBar.loan)}%;background:var(--pop-violet)"></div></div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderAnalytics(ctx) {
-    const { selectedMonth, selectedChartMonth } = ctx;
+    const { selectedMonth, selectedChartMonth, chartMode = 'ribbon' } = ctx;
+    const st = S.get();
     const nw = S.getNetWorthData();
     const sm = S.getSummaryForMonth(selectedMonth);
+    const alerts = S.getUpcomingBillAlerts();
+    const findingsCount = nw.negativeLiquidAccounts.length + alerts.length;
+
     const months = [];
     for (let i = 5; i >= 0; i--) {
       const ym = S.shiftMonth(selectedMonth, -i);
       const s = S.getSummaryForMonth(ym);
-      months.push({ ym, label: S.formatMonthShort(ym), income: s.income, expense: s.expense });
+      months.push({
+        ym,
+        label: S.formatMonthShort(ym),
+        income: s.income,
+        expense: s.expense,
+        savings: s.goalDeposits + s.investBuys,
+        loan: s.loanInflow || 0,
+        debtPrincipalPaid: s.debtPrincipalPaid || 0
+      });
     }
     const maxBar = Math.max(1_000_000, ...months.flatMap((m) => [m.income, m.expense]));
     const activeYm = months.some((m) => m.ym === selectedChartMonth) ? selectedChartMonth : selectedMonth;
     const activeBar = months.find((m) => m.ym === activeYm) || months[months.length - 1];
 
     const catEntries = Object.entries(sm.expenseByCat).sort((a, b) => b[1] - a[1]);
+    const headClasses = ['head-coral', 'head-amber', 'head-violet', 'head-mint'];
+    const topColorCards = catEntries.length
+      ? catEntries.slice(0, 4).map(([cat, amt], idx) => {
+          const pct = sm.expense > 0 ? (amt / sm.expense) * 100 : 0;
+          return `
+            <div class="color-bento-card" data-nav="transactions">
+              <div class="color-bento-head ${headClasses[idx % headClasses.length]}">
+                <span>${S.esc(cat)}</span>
+                <span aria-hidden="true">●</span>
+              </div>
+              <div class="color-bento-body">
+                <strong class="tabular" style="font-size:1.02rem">${S.formatRpCompact(amt)}</strong>
+                <div class="small muted tabular">${S.formatPct(pct)} dari belanja</div>
+              </div>
+            </div>
+          `;
+        }).join('')
+      : `<div class="card muted small" style="grid-column:1/-1">Belum ada pengeluaran pada bulan ini.</div>`;
+
     const catHtml = catEntries.length
       ? catEntries.map(([cat, amt]) => {
           const pct = sm.expense > 0 ? (amt / sm.expense) * 100 : 0;
@@ -143,96 +315,148 @@
           ? '<span class="status-pill status-waspada">● Waspada</span>'
           : '<span class="status-pill status-kritis">● Defisit</span>';
 
+    // Multi-color goal strip (Goals Achieves style)
+    const goalSegColors = ['goal-seg-coral', 'goal-seg-mint', 'goal-seg-amber', 'goal-seg-violet'];
+    const goalList = st.goals.slice(0, 4);
+    const totalTargetAll = goalList.reduce((s, g) => s + Math.max(0, Number(g.target) || 0), 0);
+    const totalSavedAll = goalList.reduce((s, g) => s + Math.max(0, Number(g.saved) || 0), 0);
+    const overallGoalPct = totalTargetAll > 0 ? (totalSavedAll / totalTargetAll) * 100 : 0;
+
     return `
       ${renderMonthBar(selectedMonth)}
       ${renderEmptyMonthBanner(selectedMonth, sm.txs.length)}
 
-      <section class="card card-hero">
+      <section class="bento-hero">
+        <div class="bento-gauge-card">
+          ${renderSegmentedGauge(sm.savingsRate)}
+          <div class="min-0" style="display:flex;flex-direction:column;gap:8px;flex:1">
+            ${statusBadge}
+            <div>
+              <div class="muted small">Arus Bersih</div>
+              <div class="kpi-value tabular ${sm.surplus >= 0 ? 'text-mint' : 'text-coral'}" style="margin-top:2px">${S.formatRpCompact(sm.surplus)}</div>
+            </div>
+            <div class="muted small tabular">${sm.txs.length} transaksi</div>
+          </div>
+        </div>
+
+        <div class="bento-nw-card">
+          <div class="row-between">
+            <span class="eyebrow">Kekayaan Bersih</span>
+            ${findingsCount > 0
+              ? `<button class="pop-bell-pill" data-nav="accounts" type="button">${SVG.alert}<span>${findingsCount} Temuan</span></button>`
+              : '<span class="status-pill status-sehat">Semua Aman</span>'}
+          </div>
+          <div class="hero-amount tabular" style="margin:2px 0">${S.formatRp(nw.netWorth)}</div>
+          <div class="row-between" style="margin-top:2px">
+            <div class="muted small tabular">Aset ${S.formatRpCompact(nw.totalAssets)} • Utang ${S.formatRpCompact(nw.totalDebts)}</div>
+            <button class="pop-cta-pill" data-action="open-add" type="button">${SVG.plus}<span>Catat</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-4">
+        <div class="card" style="padding:14px">
+          <div class="row-between"><span class="muted small">Pemasukan</span><span class="kpi-dot" style="background:var(--pop-mint)"></span></div>
+          <div class="kpi-value tabular text-mint" style="font-size:1.05rem">${S.formatRpCompact(sm.income)}</div>
+        </div>
+        <div class="card" style="padding:14px">
+          <div class="row-between"><span class="muted small">Pengeluaran</span><span class="kpi-dot" style="background:var(--pop-coral)"></span></div>
+          <div class="kpi-value tabular text-coral" style="font-size:1.05rem">${S.formatRpCompact(sm.expense)}</div>
+        </div>
+        <div class="card" style="padding:14px">
+          <div class="row-between"><span class="muted small">Setor Target</span><span class="kpi-dot" style="background:var(--pop-amber)"></span></div>
+          <div class="kpi-value tabular text-amber" style="font-size:1.05rem">${S.formatRpCompact(sm.goalDeposits + sm.investBuys)}</div>
+        </div>
+        <div class="card" style="padding:14px">
+          <div class="row-between"><span class="muted small">Pinjaman Masuk</span><span class="kpi-dot" style="background:var(--pop-violet)"></span></div>
+          <div class="kpi-value tabular text-violet" style="font-size:1.05rem">${S.formatRpCompact(sm.loanInflow || 0)}</div>
+        </div>
+      </section>
+
+      <section class="card chart-wrap stream-card">
         <div class="row-between">
-          <span class="eyebrow">Kekayaan Bersih</span>
-          ${statusBadge}
-        </div>
-        <div class="hero-amount tabular">${S.formatRp(nw.netWorth)}</div>
-        <div class="row-gap muted tabular small">
-          <span>Aset ${S.formatRpCompact(nw.totalAssets)}</span>
-          <span>•</span>
-          <span>Utang ${S.formatRpCompact(nw.totalDebts)}</span>
-          <span>•</span>
-          <span class="${sm.surplus >= 0 ? 'text-lime' : 'text-coral'}">Surplus ${S.formatRpCompact(sm.surplus)}</span>
-        </div>
-      </section>
-
-      <section class="grid-2">
-        <div class="card">
-          <div class="row-between">
-            <div class="min-0">
-              <div class="muted">Total pemasukan</div>
-              <div class="kpi-value tabular text-lime">${S.formatRp(sm.income)}</div>
-            </div>
-            <div class="kpi-badge badge-lime">${SVG.downLeft}</div>
+          <div>
+            <h2 class="section-title" style="margin:0">Analitik Arus 6 Bulan</h2>
+            <div class="small muted tabular">Aktif: <strong>${S.esc(S.formatMonthFull(activeBar.ym))}</strong>${activeBar.debtPrincipalPaid > 0 ? ` • Pokok utang dibayar ${S.formatRpCompact(activeBar.debtPrincipalPaid)}` : ''}</div>
           </div>
-          <div class="muted tabular small" style="margin-top:6px">Rasio tabungan: <strong>${S.formatPct(sm.savingsRate)}</strong></div>
+          <div class="chart-mode-toggle" role="tablist" aria-label="Mode grafik">
+            <button class="chart-mode-btn ${chartMode === 'ribbon' ? 'active' : ''}" data-chart-mode="ribbon" type="button">Ribbon</button>
+            <button class="chart-mode-btn ${chartMode === 'bars' ? 'active' : ''}" data-chart-mode="bars" type="button">Batang</button>
+          </div>
         </div>
 
-        <div class="card card-lavender">
-          <div class="row-between">
-            <div class="min-0">
-              <div class="muted">Total pengeluaran</div>
-              <div class="kpi-value tabular">${S.formatRp(sm.expense)}</div>
+        ${chartMode === 'ribbon'
+          ? renderStreamRibbonChart(months, activeBar)
+          : `
+            <div class="chart-tooltip tabular">
+              <strong>${S.esc(S.formatMonthFull(activeBar.ym))}</strong>
+              <span>
+                <span class="text-mint">Masuk ${S.formatRpCompact(activeBar.income)}</span>
+                &nbsp;•&nbsp;
+                <span class="text-coral">Keluar ${S.formatRpCompact(activeBar.expense)}</span>
+                ${activeBar.loan > 0 ? `&nbsp;•&nbsp;<span class="text-violet">Pinjaman ${S.formatRpCompact(activeBar.loan)}</span>` : ''}
+              </span>
             </div>
-            <div class="kpi-badge badge-lavender">${SVG.upRight}</div>
-          </div>
-          <div class="muted tabular small" style="margin-top:6px">${sm.txs.length} transaksi bulan ini</div>
-        </div>
+            <div class="chart-body">
+              <div class="chart-yaxis tabular">
+                <span>${S.formatRpCompact(maxBar)}</span>
+                <span>${S.formatRpCompact(maxBar / 2)}</span>
+                <span>${S.isPrivate() ? 'Rp•••' : 'Rp0'}</span>
+              </div>
+              <div class="chart-bars">
+                ${months.map((m) => {
+                  const inH = Math.max(3, Math.round((m.income / maxBar) * 156));
+                  const outH = Math.max(3, Math.round((m.expense / maxBar) * 156));
+                  const sel = m.ym === activeBar.ym ? 'selected' : '';
+                  return `
+                    <button class="bar-col ${sel}" data-chart-month="${S.esc(m.ym)}" type="button" aria-label="Pilih ${S.esc(S.formatMonthFull(m.ym))}">
+                      <div class="bar-pair">
+                        <div class="bar bar-in" style="height:${inH}px"></div>
+                        <div class="bar bar-out" style="height:${outH}px"></div>
+                      </div>
+                      <span class="bar-label">${S.esc(m.label)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `}
       </section>
+
+      <section style="display:flex;flex-direction:column;gap:10px">
+        <div class="row-between">
+          <h2 class="section-title" style="margin:0">Kategori Belanja Terbesar</h2>
+          <button class="btn btn-surface btn-xs" data-nav="transactions" type="button">Riwayat</button>
+        </div>
+        <div class="color-card-strip">${topColorCards}</div>
+      </section>
+
+      ${goalList.length ? `
+        <section class="card card-clickable" data-nav="savings" style="display:flex;flex-direction:column;gap:10px">
+          <div class="row-between">
+            <h2 class="section-title" style="margin:0">Progres Target &amp; Pos</h2>
+            <span class="status-pill ${overallGoalPct >= 100 ? 'status-sehat' : 'status-waspada'} tabular">${S.formatPct(overallGoalPct)} Tercapai</span>
+          </div>
+          <div class="goal-multi-bar">
+            ${goalList.map((g, i) => {
+              const weight = totalTargetAll > 0 ? Math.max(12, Math.round((Math.max(1, g.target) / totalTargetAll) * 100)) : 25;
+              const pctG = g.target > 0 ? Math.min(100, Math.round((g.saved / g.target) * 100)) : 0;
+              return `<div class="goal-seg-pill ${goalSegColors[i % goalSegColors.length]}" style="width:${weight}%" title="${S.esc(g.name)} (${pctG}%)">${S.esc(g.name.split(' ')[0])} ${pctG}%</div>`;
+            }).join('')}
+          </div>
+          <div class="row-between small muted tabular">
+            <span>Terkumpul ${S.formatRpCompact(totalSavedAll)} dari ${S.formatRpCompact(totalTargetAll)}</span>
+            <span>Lihat semua →</span>
+          </div>
+        </section>
+      ` : ''}
 
       ${renderFindingsPanel(nw)}
 
-      <section class="card chart-wrap">
-        <div class="row-between">
-          <h2 class="section-title" style="margin:0">Arus 6 Bulan Terakhir</h2>
-          <div class="row-gap small">
-            <span class="text-lime">● Masuk</span>
-            <span style="color:var(--lavender-b)">● Keluar</span>
-          </div>
-        </div>
-        <div class="chart-tooltip tabular">
-          <strong>${S.esc(S.formatMonthFull(activeBar.ym))}</strong>
-          <span>
-            <span class="text-lime">Masuk ${S.formatRpCompact(activeBar.income)}</span>
-            &nbsp;•&nbsp;
-            <span>Keluar ${S.formatRpCompact(activeBar.expense)}</span>
-          </span>
-        </div>
-        <div class="chart-body">
-          <div class="chart-yaxis tabular">
-            <span>${S.formatRpCompact(maxBar)}</span>
-            <span>${S.formatRpCompact(maxBar / 2)}</span>
-            <span>${S.isPrivate() ? 'Rp•••' : 'Rp0'}</span>
-          </div>
-          <div class="chart-bars">
-            ${months.map((m) => {
-              const inH = Math.max(3, Math.round((m.income / maxBar) * 156));
-              const outH = Math.max(3, Math.round((m.expense / maxBar) * 156));
-              const sel = m.ym === activeBar.ym ? 'selected' : '';
-              return `
-                <button class="bar-col ${sel}" data-chart-month="${S.esc(m.ym)}" type="button" aria-label="Pilih ${S.esc(S.formatMonthFull(m.ym))}">
-                  <div class="bar-pair">
-                    <div class="bar bar-in" style="height:${inH}px"></div>
-                    <div class="bar bar-out" style="height:${outH}px"></div>
-                  </div>
-                  <span class="bar-label">${S.esc(m.label)}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      </section>
-
       <section class="card">
         <div class="row-between" style="margin-bottom:10px">
-          <h2 class="section-title" style="margin:0">Pengeluaran per Kategori</h2>
-          <button class="btn btn-surface btn-xs" data-nav="transactions" type="button">Lihat Semua</button>
+          <h2 class="section-title" style="margin:0">Rincian Pengeluaran per Kategori</h2>
+          <button class="btn btn-surface btn-xs" data-nav="cashflow" type="button">Arus Kas</button>
         </div>
         <div class="list" style="gap:10px">${catHtml}</div>
       </section>
@@ -250,7 +474,7 @@
 
     const filtered = sm.txs.filter((t) => {
       if (txFilterType !== 'ALL' && t.type !== txFilterType) return false;
-      if (q && !`${t.note || ''} ${t.category || ''} ${accMap[t.accountId] || ''}`.toLowerCase().includes(q)) return false;
+      if (q && !`${t.note || ''} ${t.category || ''} ${accMap[t.accountId] || ''} ${debtMap[t.debtId] || ''} ${goalMap[t.goalId] || ''}`.toLowerCase().includes(q)) return false;
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
 
@@ -269,28 +493,39 @@
               let amtCls = '';
               let routeLabel = accMap[t.accountId] || 'Akun';
               if (t.type === 'INCOME') {
-                badge = `<div class="kpi-badge badge-lime">${SVG.downLeft}</div>`;
-                sign = '+'; amtCls = 'text-lime';
+                badge = `<div class="kpi-badge badge-mint">${SVG.downLeft}</div>`;
+                sign = '+'; amtCls = 'text-mint';
               } else if (t.type === 'EXPENSE') {
                 badge = `<div class="kpi-badge badge-coral">${SVG.upRight}</div>`;
                 sign = '-'; amtCls = 'text-coral';
+              } else if (t.type === 'LOAN_DISBURSEMENT') {
+                badge = `<div class="kpi-badge badge-violet">${SVG.wallet}</div>`;
+                sign = '+'; amtCls = 'text-violet';
+                routeLabel = `${debtMap[t.debtId] || 'Utang'} → ${accMap[t.accountId] || 'Akun'}`;
               } else if (t.type === 'TRANSFER') {
                 routeLabel = `${accMap[t.accountId] || 'Akun'} → ${accMap[t.toAccountId] || 'Akun'}`;
               } else if (t.type === 'GOAL_DEPOSIT') {
-                badge = `<div class="kpi-badge badge-lime">${SVG.target}</div>`;
+                badge = `<div class="kpi-badge badge-amber">${SVG.target}</div>`;
                 routeLabel = `${accMap[t.accountId] || 'Akun'} → ${goalMap[t.goalId] || 'Target'}`;
               } else if (t.type === 'GOAL_WITHDRAW') {
-                badge = `<div class="kpi-badge ${t.isCapitalizeOutflow ? 'badge-soft' : 'badge-amber'}">${SVG.target}</div>`;
-                routeLabel = t.isCapitalizeOutflow
-                  ? `${goalMap[t.goalId] || 'Target'} → Aset Tetap`
-                  : `${goalMap[t.goalId] || 'Target'} → ${accMap[t.toAccountId] || 'Akun'}`;
+                if (t.isConsumeOutflow) {
+                  badge = `<div class="kpi-badge badge-coral">${SVG.target}</div>`;
+                  sign = '-'; amtCls = 'text-coral';
+                  routeLabel = `${goalMap[t.goalId] || 'Target'} → Konsumsi (Bukan Aset)`;
+                } else if (t.isCapitalizeOutflow) {
+                  badge = `<div class="kpi-badge badge-soft">${SVG.target}</div>`;
+                  routeLabel = `${goalMap[t.goalId] || 'Target'} → Aset Tetap`;
+                } else {
+                  badge = `<div class="kpi-badge badge-amber">${SVG.target}</div>`;
+                  routeLabel = `${goalMap[t.goalId] || 'Target'} → ${accMap[t.toAccountId] || 'Akun'}`;
+                }
               } else if (t.type === 'INVEST_TRADE') {
                 badge = `<div class="kpi-badge badge-soft">${SVG.pie}</div>`;
                 sign = t.tradeDirection === 'SELL' ? '+' : '-';
                 routeLabel = `${t.tradeDirection === 'SELL' ? 'Jual' : 'Beli'} • ${accMap[t.accountId] || 'RDN'}`;
               } else if (t.type === 'DEBT_PAYMENT') {
-                badge = `<div class="kpi-badge badge-coral">${SVG.scale}</div>`;
-                sign = '-'; amtCls = 'text-coral';
+                badge = `<div class="kpi-badge badge-violet">${SVG.scale}</div>`;
+                sign = '-'; amtCls = 'text-violet';
                 routeLabel = `${accMap[t.accountId] || 'Akun'} → ${debtMap[t.debtId] || accMap[t.toAccountId] || 'Utang'}`;
               } else if (t.type === 'RECEIVABLE') {
                 badge = `<div class="kpi-badge badge-amber">${SVG.swap}</div>`;
@@ -312,7 +547,8 @@
                       <strong class="${amtCls}">${sign}${S.formatRp(t.amount)}</strong>
                       ${t.feeAmount ? `<div class="small muted">Bunga ${S.formatRp(t.feeAmount)}</div>` : ''}
                     </div>
-                    <button class="del-btn" data-del-tx="${S.esc(t.id)}" aria-label="Hapus transaksi" type="button">${SVG.trash}</button>
+                    <button class="tx-action-btn" data-edit-tx="${S.esc(t.id)}" aria-label="Edit transaksi" title="Edit transaksi" type="button">${SVG.edit}</button>
+                    <button class="del-btn" data-del-tx="${S.esc(t.id)}" aria-label="Hapus transaksi" title="Hapus transaksi" type="button">${SVG.trash}</button>
                   </div>
                 </div>
               `;
@@ -335,8 +571,10 @@
           ['ALL', 'Semua'],
           ['INCOME', 'Pemasukan'],
           ['EXPENSE', 'Pengeluaran'],
+          ['LOAN_DISBURSEMENT', 'Pinjaman'],
           ['TRANSFER', 'Mutasi'],
           ['GOAL_DEPOSIT', 'Setor Target'],
+          ['GOAL_WITHDRAW', 'Realisasi/Tarik'],
           ['INVEST_TRADE', 'Investasi'],
           ['DEBT_PAYMENT', 'Bayar Utang'],
           ['RECEIVABLE', 'Piutang']

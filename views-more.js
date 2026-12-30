@@ -338,6 +338,17 @@
           `;
         }).join('')}
       </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:8px">
+        <div class="row-between">
+          <h2 class="section-title" style="margin:0">Arus Pendanaan &amp; Alokasi (Non-Laba/Rugi)</h2>
+          <span class="status-pill status-netral">Tidak Double Count</span>
+        </div>
+        <div class="sub-row"><span>Pencairan Pinjaman (menambah Kas &amp; Utang)</span><strong class="tabular text-violet">${S.formatRp(sm.loanInflow || 0)}</strong></div>
+        <div class="sub-row"><span>Pembayaran Pokok Utang (mengurangi Kas &amp; Utang)</span><strong class="tabular">${S.formatRp(sm.debtPrincipalPaid || 0)}</strong></div>
+        <div class="sub-row"><span>Alokasi / Setor Target Tabungan</span><strong class="tabular text-amber">${S.formatRp(sm.goalDeposits || 0)}</strong></div>
+        <div class="sub-row"><span>Pembelian / Beli Aset Investasi</span><strong class="tabular">${S.formatRp(sm.investBuys || 0)}</strong></div>
+      </section>
     `;
   }
 

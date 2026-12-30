@@ -26,6 +26,7 @@
   let selectedChartMonth = S.currentMonthKey();
   let txFilterType = 'ALL';
   let txSearch = '';
+  let chartMode = 'ribbon';
   let showInactiveAccounts = false;
   let selectedDonutClass = null;
   let deferredInstallPrompt = null;
@@ -70,7 +71,7 @@
     }
     const metaTheme = document.getElementById('metaThemeColor');
     if (metaTheme && metaTheme.setAttribute) {
-      metaTheme.setAttribute('content', resolved === 'amoled' ? '#000000' : (resolved === 'light' ? '#FFFFFF' : '#09090B'));
+      metaTheme.setAttribute('content', resolved === 'amoled' ? '#000000' : (resolved === 'light' ? '#FFFFFF' : '#050507'));
     }
     const privBtn = document.getElementById('btnPrivacy');
     const privIcon = document.getElementById('privacyIcon');
@@ -181,6 +182,7 @@
     const ctx = {
       selectedMonth,
       selectedChartMonth,
+      chartMode,
       txFilterType,
       txSearch,
       showInactiveAccounts,
@@ -348,24 +350,42 @@
     return { type, amount, catId, note };
   }
 
-  // Transaction Modal (8 conditional types + locked Master ID + inline + Tambah baru)
-  function openQuickAddModal(prefill = {}) {
+  // Unified Add / Edit Transaction Modal (9 conditional types + locked Master ID + inline + Tambah baru)
+  function openQuickAddModal(prefill = {}, editTx = null) {
     const st = S.get();
     const today = S.jakartaTodayIso();
-    let pickedType = prefill.type || 'EXPENSE';
+    const isEdit = !!editTx;
+    const src = editTx || prefill;
+    let pickedType = src.type || 'EXPENSE';
+
+    const initGoalMode = src.isConsumeOutflow ? 'CONSUME' : (src.isCapitalizeOutflow ? 'CAPITALIZE' : 'WITHDRAW');
+    const initDebtVal = editTx
+      ? (editTx.debtId || (editTx.toAccountId && S.getAccount(editTx.toAccountId)?.group === 'LIABILITY_CARD' ? `card:${editTx.toAccountId}` : ''))
+      : (prefill.debtId || '');
+    const initFeeVal = editTx ? (Number(editTx.feeAmount) || 0) : (Number(prefill.feeAmount) || 0);
+    const initAmountVal = editTx
+      ? (editTx.type === 'DEBT_PAYMENT' ? (Number(editTx.principalAmount ?? editTx.amount) || 0) : (Number(editTx.amount) || 0))
+      : (Number(prefill.amount) || 0);
+    const fallbackAccId = st.accounts.find((a) => a.active && a.group !== 'LIABILITY_CARD')?.id || st.accounts[0]?.id || 'acc_bca';
+    const initAccId = src.accountId || fallbackAccId;
+    const initToAccId = src.toAccountId || st.accounts.find((a) => a.active && a.id !== initAccId)?.id || 'acc_seabank';
 
     openModal(`
       <div class="row-between">
-        <h2 class="section-title" style="margin:0;font-size:1.1rem">Tambah Transaksi</h2>
+        <div>
+          <h2 class="section-title" style="margin:0;font-size:1.1rem">${isEdit ? 'Edit Transaksi' : 'Tambah Transaksi'}</h2>
+          ${isEdit ? `<div class="muted small">ID: ${S.esc(editTx.id)} • Saldo &amp; target akan disesuaikan otomatis</div>` : ''}
+        </div>
         <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button" aria-label="Tutup">✕</button>
       </div>
+      ${isEdit ? '' : `
       <div class="field">
         <label for="nlInput">Input Cepat Bahasa Alami</label>
         <div class="row-gap" style="flex-wrap:nowrap">
           <input class="input" id="nlInput" placeholder="Contoh: makan siang 35rb atau gaji 8,5jt" />
           <button class="btn btn-surface btn-sm" id="nlParseBtn" type="button">Isi</button>
         </div>
-      </div>
+      </div>`}
       <form id="txForm" class="form-grid">
         <div class="field span-full">
           <label for="txTypeSel">Jenis Transaksi</label>
@@ -375,11 +395,11 @@
         </div>
         <div class="field">
           <label for="txAmount" id="txAmountLbl">Nominal (Rp)</label>
-          <input class="input tabular" id="txAmount" inputmode="numeric" placeholder="50.000" value="${prefill.amount ? prefill.amount.toLocaleString('id-ID') : ''}" required />
+          <input class="input tabular" id="txAmount" inputmode="numeric" placeholder="50.000" value="${initAmountVal ? Math.round(initAmountVal).toLocaleString('id-ID') : ''}" required />
         </div>
         <div class="field">
           <label for="txDate">Tanggal</label>
-          <input class="input" id="txDate" type="date" value="${prefill.date || today}" required />
+          <input class="input" id="txDate" type="date" value="${src.date || today}" required />
         </div>
 
         <div class="field" id="txAccField">
@@ -387,12 +407,12 @@
             <label for="txAccount" id="txAccountLabel">Dari Akun</label>
             <button class="inline-add-link" id="btnInlineAddAcc" type="button">+ Tambah baru</button>
           </div>
-          <select class="select" id="txAccount">${buildAccountOptions(prefill.accountId || 'acc_bca')}</select>
+          <select class="select" id="txAccount">${buildAccountOptions(initAccId)}</select>
         </div>
 
         <div class="field hidden" id="txToAccField">
           <label for="txToAccount">Ke Akun</label>
-          <select class="select" id="txToAccount">${buildAccountOptions(prefill.toAccountId || 'acc_seabank')}</select>
+          <select class="select" id="txToAccount">${buildAccountOptions(initToAccId)}</select>
         </div>
 
         <div class="field" id="txCatField">
@@ -400,42 +420,69 @@
             <label for="txCategory">Kategori</label>
             <button class="inline-add-link" id="btnInlineAddCat" type="button">+ Tambah baru</button>
           </div>
-          <select class="select" id="txCategory">${buildCategoryOptions(pickedType === 'INCOME' ? 'INCOME' : 'EXPENSE', prefill.categoryId || '')}</select>
+          <select class="select" id="txCategory">${buildCategoryOptions(pickedType === 'INCOME' ? 'INCOME' : 'EXPENSE', src.categoryId || '')}</select>
         </div>
 
         <div class="field hidden" id="txGoalField">
           <label for="txGoal">Target Tabungan</label>
           <select class="select" id="txGoal">
-            ${st.goals.filter((g) => g.status !== 'REALIZED').map((g) => `<option value="${S.esc(g.id)}" ${prefill.goalId === g.id ? 'selected' : ''}>${S.esc(g.name)}</option>`).join('') || '<option value="">Belum ada target aktif</option>'}
+            ${st.goals.filter((g) => g.status !== 'REALIZED' || g.id === src.goalId).map((g) => `<option value="${S.esc(g.id)}" ${src.goalId === g.id ? 'selected' : ''}>${S.esc(g.name)}${g.status === 'REALIZED' ? ' (Terealisasi)' : ''}</option>`).join('') || '<option value="">Belum ada target aktif</option>'}
+          </select>
+        </div>
+
+        <div class="field hidden span-full" id="txGoalModeField">
+          <label for="txGoalMode">Perlakuan Tarik / Realisasi Target</label>
+          <select class="select" id="txGoalMode">
+            <option value="WITHDRAW" ${initGoalMode === 'WITHDRAW' ? 'selected' : ''}>Tarik Biasa ke Rekening Tujuan (Bukan Pengeluaran)</option>
+            <option value="CONSUME" ${initGoalMode === 'CONSUME' ? 'selected' : ''}>Konsumsi / Bukan Aset (Pengeluaran, tidak masuk Aset Tetap)</option>
+            <option value="CAPITALIZE" ${initGoalMode === 'CAPITALIZE' ? 'selected' : ''}>Kapitalisasi ke Aset Tetap (Kekayaan Bersih tetap stabil)</option>
           </select>
         </div>
 
         <div class="field hidden" id="txTradeDirField">
           <label for="txTradeDir">Arah Transaksi Investasi</label>
           <select class="select" id="txTradeDir">
-            <option value="BUY">Beli Aset Investasi</option>
-            <option value="SELL">Jual Aset Investasi</option>
+            <option value="BUY" ${(src.tradeDirection || 'BUY') === 'BUY' ? 'selected' : ''}>Beli Aset Investasi</option>
+            <option value="SELL" ${src.tradeDirection === 'SELL' ? 'selected' : ''}>Jual Aset Investasi</option>
           </select>
         </div>
 
         <div class="field hidden" id="txDebtField">
-          <label for="txDebt">Utang / Pinjaman Tujuan</label>
+          <label for="txDebt" id="txDebtLbl">Utang / Pinjaman Tujuan</label>
           <select class="select" id="txDebt">
-            ${st.debts.map((d) => `<option value="${S.esc(d.id)}">${S.esc(d.name)} (Sisa ${S.formatRpRaw(d.balance)})</option>`).join('')}
-            ${st.accounts.filter((a) => a.group === 'LIABILITY_CARD').map((a) => `<option value="card:${S.esc(a.id)}">${S.esc(a.name)} (PayLater/CC)</option>`).join('')}
+            ${st.debts.map((d) => `<option value="${S.esc(d.id)}" ${initDebtVal === d.id ? 'selected' : ''}>${S.esc(d.name)} (Sisa ${S.formatRpRaw(d.balance)})</option>`).join('')}
+            ${st.accounts.filter((a) => a.group === 'LIABILITY_CARD').map((a) => `<option value="card:${S.esc(a.id)}" ${initDebtVal === `card:${a.id}` ? 'selected' : ''}>${S.esc(a.name)} (PayLater/CC)</option>`).join('')}
+            <option value="">Tanpa tautan daftar utang</option>
+            <option value="__new__">+ Catat Utang / Pinjaman Baru</option>
           </select>
+        </div>
+
+        <div class="field hidden span-full" id="txNewDebtWrap">
+          <div class="inline-add-box">
+            <strong class="small">Detail Utang / Pinjaman Baru</strong>
+            <div class="form-grid">
+              <div class="field">
+                <label for="txNewDebtName">Nama Pinjaman</label>
+                <input class="input" id="txNewDebtName" placeholder="Contoh: Pinjaman KTA / Saudara" />
+              </div>
+              <div class="field">
+                <label for="txNewDebtDue">Cicilan Wajib / bln (Rp)</label>
+                <input class="input tabular" id="txNewDebtDue" inputmode="numeric" value="0" />
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="field hidden" id="txFeeField">
           <label for="txFee">Bunga / Biaya Admin (Rp)</label>
-          <input class="input tabular" id="txFee" inputmode="numeric" value="0" />
+          <input class="input tabular" id="txFee" inputmode="numeric" value="${Math.round(initFeeVal).toLocaleString('id-ID')}" />
         </div>
 
         <div class="field hidden" id="txRecvDirField">
           <label for="txRecvDir">Status Talangan / Piutang</label>
           <select class="select" id="txRecvDir">
-            <option value="LEND">Memberi Talangan / Piutang</option>
-            <option value="COLLECT">Terima Pengembalian Piutang</option>
+            <option value="LEND" ${(src.receivableDirection || 'LEND') === 'LEND' ? 'selected' : ''}>Memberi Talangan / Piutang</option>
+            <option value="COLLECT" ${src.receivableDirection === 'COLLECT' ? 'selected' : ''}>Terima Pengembalian Piutang</option>
           </select>
         </div>
 
@@ -443,10 +490,13 @@
 
         <div class="field span-full">
           <label for="txNote">Catatan</label>
-          <input class="input" id="txNote" placeholder="Contoh: Kopi & roti pagi" value="${S.esc(prefill.note || '')}" />
+          <input class="input" id="txNote" placeholder="Contoh: Kopi & roti pagi" value="${S.esc(src.note || '')}" />
         </div>
 
-        <button class="btn btn-lime btn-block span-full" type="submit">Simpan Transaksi</button>
+        <div class="form-grid span-full" style="gap:8px">
+          <button class="btn btn-lime btn-block ${isEdit ? '' : 'span-full'}" type="submit">${isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi'}</button>
+          ${isEdit ? `<button class="btn btn-danger btn-block" id="btnDeleteInEdit" type="button">Hapus Transaksi</button>` : ''}
+        </div>
       </form>
     `, (sheet) => {
       const typeSel = sheet.querySelector('#txTypeSel');
@@ -455,19 +505,39 @@
       const catF = sheet.querySelector('#txCatField');
       const toAccF = sheet.querySelector('#txToAccField');
       const goalF = sheet.querySelector('#txGoalField');
+      const goalModeF = sheet.querySelector('#txGoalModeField');
+      const goalModeSel = sheet.querySelector('#txGoalMode');
       const tradeF = sheet.querySelector('#txTradeDirField');
       const debtF = sheet.querySelector('#txDebtField');
+      const debtLbl = sheet.querySelector('#txDebtLbl');
+      const debtSel = sheet.querySelector('#txDebt');
+      const newDebtWrap = sheet.querySelector('#txNewDebtWrap');
       const feeF = sheet.querySelector('#txFeeField');
       const recvF = sheet.querySelector('#txRecvDirField');
       const inlineSlot = sheet.querySelector('#inlineAddSlot');
+
+      const syncNewDebtVisibility = () => {
+        const show = !debtF.classList.contains('hidden') && debtSel.value === '__new__';
+        newDebtWrap.classList.toggle('hidden', !show);
+      };
+
+      const syncGoalModeVisibility = () => {
+        if (pickedType === 'GOAL_WITHDRAW') {
+          const gm = goalModeSel.value;
+          toAccF.classList.toggle('hidden', gm !== 'WITHDRAW');
+          accLbl.textContent = gm === 'WITHDRAW' ? 'Rekening Sumber Pos' : 'Rekening Sumber Dana';
+        }
+      };
 
       const syncUi = () => {
         pickedType = typeSel.value;
         catF.classList.add('hidden');
         toAccF.classList.add('hidden');
         goalF.classList.add('hidden');
+      goalModeF.classList.add('hidden');
         tradeF.classList.add('hidden');
         debtF.classList.add('hidden');
+        newDebtWrap.classList.add('hidden');
         feeF.classList.add('hidden');
         recvF.classList.add('hidden');
         amtLbl.textContent = 'Nominal (Rp)';
@@ -475,11 +545,11 @@
         if (pickedType === 'INCOME') {
           accLbl.textContent = 'Ke Akun';
           catF.classList.remove('hidden');
-          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions('INCOME', prefill.categoryId || '');
+          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions('INCOME', src.categoryId || '');
         } else if (pickedType === 'EXPENSE') {
           accLbl.textContent = 'Dari Akun (pilih PayLater/CC jika utang)';
           catF.classList.remove('hidden');
-          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions('EXPENSE', prefill.categoryId || '');
+          sheet.querySelector('#txCategory').innerHTML = buildCategoryOptions('EXPENSE', src.categoryId || '');
         } else if (pickedType === 'TRANSFER') {
           accLbl.textContent = 'Dari Akun';
           toAccF.classList.remove('hidden');
@@ -487,17 +557,25 @@
           accLbl.textContent = 'Dari Akun';
           goalF.classList.remove('hidden');
         } else if (pickedType === 'GOAL_WITHDRAW') {
-          accLbl.textContent = 'Target Sumber';
-          toAccF.classList.remove('hidden');
           goalF.classList.remove('hidden');
+          goalModeF.classList.remove('hidden');
+          syncGoalModeVisibility();
         } else if (pickedType === 'INVEST_TRADE') {
           accLbl.textContent = 'Rekening RDN / Sumber Kas';
           tradeF.classList.remove('hidden');
         } else if (pickedType === 'DEBT_PAYMENT') {
           accLbl.textContent = 'Dari Akun';
           amtLbl.textContent = 'Bayar Pokok (Rp)';
+          debtLbl.textContent = 'Utang / Pinjaman Tujuan';
           debtF.classList.remove('hidden');
           feeF.classList.remove('hidden');
+          syncNewDebtVisibility();
+        } else if (pickedType === 'LOAN_DISBURSEMENT') {
+          accLbl.textContent = 'Ke Akun (Penerima Dana)';
+          amtLbl.textContent = 'Nominal Pinjaman Cair (Rp)';
+          debtLbl.textContent = 'Utang / Pinjaman Sumber';
+          debtF.classList.remove('hidden');
+          syncNewDebtVisibility();
         } else if (pickedType === 'RECEIVABLE') {
           accLbl.textContent = 'Rekening Kas / Bank';
           recvF.classList.remove('hidden');
@@ -505,7 +583,30 @@
       };
 
       typeSel.addEventListener('change', syncUi);
+      debtSel.addEventListener('change', syncNewDebtVisibility);
+      goalModeSel.addEventListener('change', syncGoalModeVisibility);
       syncUi();
+
+      // Delete inside Edit modal
+      sheet.querySelector('#btnDeleteInEdit')?.addEventListener('click', () => {
+        if (!editTx) return;
+        const cur = S.get();
+        const reversed = S.applyTxSideEffects(cur, editTx, -1);
+        const dismissedPeriods = editTx.recurringKey
+          ? [...new Set([...(cur.dismissedPeriods || []), editTx.recurringKey])]
+          : cur.dismissedPeriods;
+        S.save({
+          ...cur,
+          goals: reversed.goals,
+          debts: reversed.debts,
+          dismissedPeriods,
+          transactions: cur.transactions.filter((x) => x.id !== editTx.id)
+        });
+        queueCloud({ collection: 'transactions', id: editTx.id, action: 'delete' });
+        closeModal();
+        render();
+        showToast('Transaksi dihapus & saldo disesuaikan');
+      });
 
       // Inline + Tambah baru (Master Akun anti-duplikat case-insensitive)
       sheet.querySelector('#btnInlineAddAcc').addEventListener('click', () => {
@@ -581,7 +682,7 @@
         });
       });
 
-      sheet.querySelector('#nlParseBtn').addEventListener('click', () => {
+      sheet.querySelector('#nlParseBtn')?.addEventListener('click', () => {
         const parsed = parseNaturalInput(sheet.querySelector('#nlInput').value);
         if (!parsed) return showToast('Tulis nominal dulu, misal: kopi 25rb');
         typeSel.value = parsed.type;
@@ -599,50 +700,92 @@
         if (amount <= 0) return showToast('Nominal harus lebih dari Rp0');
         const date = sheet.querySelector('#txDate').value || today;
         const accountId = sheet.querySelector('#txAccount').value;
-        const toAccountId = ['TRANSFER', 'GOAL_WITHDRAW'].includes(pickedType) ? sheet.querySelector('#txToAccount').value : null;
+        const goalMode = pickedType === 'GOAL_WITHDRAW' ? goalModeSel.value : null;
+        const toAccountId = (pickedType === 'TRANSFER' || (pickedType === 'GOAL_WITHDRAW' && goalMode === 'WITHDRAW'))
+          ? sheet.querySelector('#txToAccount').value
+          : null;
         if (pickedType === 'TRANSFER' && accountId === toAccountId) return showToast('Akun tujuan harus berbeda');
         const goalId = ['GOAL_DEPOSIT', 'GOAL_WITHDRAW'].includes(pickedType) ? sheet.querySelector('#txGoal').value : null;
-        const categoryId = ['INCOME', 'EXPENSE'].includes(pickedType) ? sheet.querySelector('#txCategory').value : null;
-        const category = categoryId ? (S.getCategory(categoryId)?.name || 'Lainnya') : S.TX_TYPE_META[pickedType].short;
+        const categoryId = ['INCOME', 'EXPENSE'].includes(pickedType)
+          ? sheet.querySelector('#txCategory').value
+          : (pickedType === 'GOAL_WITHDRAW' && goalMode === 'CONSUME' ? 'cat_exp_lain' : null);
+        const category = categoryId
+          ? (pickedType === 'GOAL_WITHDRAW' && goalMode === 'CONSUME' ? 'Konsumsi Target' : (S.getCategory(categoryId)?.name || 'Lainnya'))
+          : (pickedType === 'LOAN_DISBURSEMENT' ? 'Pencairan Pinjaman' : S.TX_TYPE_META[pickedType].short);
         const note = sheet.querySelector('#txNote').value.trim() || category;
 
-        const newTx = { id: S.uid('tx'), date, type: pickedType, amount, categoryId, category, note, accountId, toAccountId, goalId };
-        let goals = cur.goals;
-        let debts = cur.debts;
+        // First reverse old side effects if editing
+        let baseState = isEdit ? { ...cur, ...S.applyTxSideEffects(cur, editTx, -1) } : cur;
+        let debts = baseState.debts;
 
-        if (pickedType === 'GOAL_DEPOSIT' && goalId) {
-          goals = cur.goals.map((g) => g.id === goalId ? { ...g, saved: g.saved + amount } : g);
-        } else if (pickedType === 'GOAL_WITHDRAW' && goalId) {
-          goals = cur.goals.map((g) => g.id === goalId ? { ...g, saved: Math.max(0, g.saved - amount) } : g);
+        const savedTx = {
+          id: isEdit ? editTx.id : S.uid('tx'),
+          date,
+          type: pickedType,
+          amount,
+          categoryId,
+          category,
+          note,
+          accountId,
+          toAccountId,
+          goalId,
+          ...(isEdit && editTx.recurringKey ? { recurringKey: editTx.recurringKey } : {})
+        };
+
+        if (pickedType === 'GOAL_WITHDRAW') {
+          if (goalMode === 'CONSUME') savedTx.isConsumeOutflow = true;
+          else if (goalMode === 'CAPITALIZE') savedTx.isCapitalizeOutflow = true;
         } else if (pickedType === 'INVEST_TRADE') {
-          newTx.tradeDirection = sheet.querySelector('#txTradeDir').value;
-        } else if (pickedType === 'DEBT_PAYMENT') {
-          const feeAmount = S.parseAmountId(sheet.querySelector('#txFee').value);
-          newTx.principalAmount = amount;
-          newTx.feeAmount = feeAmount;
-          const targetVal = sheet.querySelector('#txDebt').value;
-          if (targetVal.startsWith('card:')) {
-            newTx.toAccountId = targetVal.slice(5);
-          } else {
-            newTx.debtId = targetVal;
-            debts = cur.debts.map((d) => d.id === targetVal ? { ...d, balance: Math.max(0, d.balance - amount) } : d);
+          savedTx.tradeDirection = sheet.querySelector('#txTradeDir').value;
+        } else if (pickedType === 'DEBT_PAYMENT' || pickedType === 'LOAN_DISBURSEMENT') {
+          let targetVal = debtSel.value;
+          if (targetVal === '__new__') {
+            const dName = sheet.querySelector('#txNewDebtName').value.trim() || 'Pinjaman Baru';
+            const dDue = S.parseAmountId(sheet.querySelector('#txNewDebtDue').value);
+            const newDebt = { id: S.uid('debt'), name: dName, balance: 0, monthlyDue: dDue, interestRate: 0 };
+            debts = [...debts, newDebt];
+            targetVal = newDebt.id;
+            queueCloud({ collection: 'debts', id: newDebt.id, action: 'upsert', data: newDebt });
+          }
+          if (pickedType === 'DEBT_PAYMENT') {
+            savedTx.principalAmount = amount;
+            savedTx.feeAmount = S.parseAmountId(sheet.querySelector('#txFee').value);
+          }
+          if (targetVal && targetVal.startsWith('card:')) {
+            savedTx.toAccountId = targetVal.slice(5);
+          } else if (targetVal) {
+            savedTx.debtId = targetVal;
           }
         } else if (pickedType === 'RECEIVABLE') {
-          newTx.receivableDirection = sheet.querySelector('#txRecvDir').value;
+          savedTx.receivableDirection = sheet.querySelector('#txRecvDir').value;
         }
 
-        S.save({ ...cur, isDemo: false, goals, debts, transactions: [newTx, ...cur.transactions].sort((a, b) => b.date.localeCompare(a.date)) });
-        queueCloud({ collection: 'transactions', id: newTx.id, action: 'upsert', data: newTx });
+        // Apply new side effects on goals & debts
+        const applied = S.applyTxSideEffects({ ...baseState, debts }, savedTx, +1);
+        const transactions = isEdit
+          ? cur.transactions.map((x) => x.id === editTx.id ? savedTx : x).sort((a, b) => b.date.localeCompare(a.date))
+          : [savedTx, ...cur.transactions].sort((a, b) => b.date.localeCompare(a.date));
+
+        S.save({ ...cur, isDemo: false, goals: applied.goals, debts: applied.debts, transactions });
+        queueCloud({ collection: 'transactions', id: savedTx.id, action: 'upsert', data: savedTx });
+        if (savedTx.goalId) {
+          const g = applied.goals.find((x) => x.id === savedTx.goalId);
+          if (g) queueCloud({ collection: 'goals', id: g.id, action: 'upsert', data: g });
+        }
+        if (savedTx.debtId) {
+          const d = applied.debts.find((x) => x.id === savedTx.debtId);
+          if (d) queueCloud({ collection: 'debts', id: d.id, action: 'upsert', data: d });
+        }
         selectedMonth = date.slice(0, 7);
         selectedChartMonth = selectedMonth;
         closeModal();
         render();
-        showToast('Transaksi tersimpan');
+        showToast(isEdit ? 'Perubahan transaksi disimpan' : 'Transaksi tersimpan');
       });
     });
   }
 
-  // Account Running-Balance Ledger Modal
+  // Account Running-Balance Ledger Modal (with Edit button per row)
   function openAccountLedgerModal(accId) {
     const ledger = S.getAccountLedger(accId);
     if (!ledger.account) return;
@@ -663,6 +806,7 @@
               <th>Keterangan</th>
               <th class="num">${isLiab ? 'Perubahan Utang' : 'Mutasi'}</th>
               <th class="num">Saldo Berjalan</th>
+              <th style="width:44px"></th>
             </tr>
           </thead>
           <tbody>
@@ -672,8 +816,9 @@
                 <td><strong>${S.esc(r.tx.note || r.tx.category)}</strong><div class="small muted">${S.esc(S.TX_TYPE_META[r.tx.type]?.short || r.tx.type)}</div></td>
                 <td class="num tabular ${r.delta >= 0 ? (isLiab ? 'text-coral' : 'text-lime') : (isLiab ? 'text-lime' : 'text-coral')}">${r.delta >= 0 ? '+' : ''}${S.formatRp(r.delta)}</td>
                 <td class="num tabular"><strong>${S.formatRp(r.runningBalance)}</strong></td>
+                <td><button class="tx-action-btn" data-edit-tx="${S.esc(r.tx.id)}" aria-label="Edit transaksi" title="Edit" type="button">${SVG.edit}</button></td>
               </tr>
-            `).join('') : '<tr><td colspan="4" class="muted" style="text-align:center;padding:20px">Belum ada transaksi pada akun ini.</td></tr>'}
+            `).join('') : '<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">Belum ada transaksi pada akun ini.</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -796,13 +941,13 @@
         <h2 class="section-title" style="margin:0">Realisasi: ${S.esc(goal.name)}</h2>
         <button class="icon-btn" style="width:40px;height:40px" data-action="close-modal" type="button">✕</button>
       </div>
-      <p class="muted small">Saldo terkumpul: <strong class="tabular">${S.formatRp(goal.saved)}</strong>. Pilih perlakuan akuntansi:</p>
+      <p class="muted small">Saldo terkumpul: <strong class="tabular">${S.formatRp(goal.saved)}</strong>. Pilih perlakuan akuntansi (saldo rekening otomatis terpotong):</p>
       <form id="realizeForm" class="form-grid">
         <div class="field span-full">
           <label for="rMode">Mode Realisasi</label>
           <select class="select" id="rMode">
+            <option value="CONSUME" selected>Konsumsi (Bukan Aset — tidak masuk Aset Tetap)</option>
             <option value="CAPITALIZE">Kapitalisasi jadi Aset Tetap (Kekayaan bersih tetap stabil)</option>
-            <option value="CONSUME">Konsumsi (Dicatat sebagai pengeluaran)</option>
           </select>
         </div>
         <button class="btn btn-lime btn-block span-full" type="submit">Proses Realisasi</button>
@@ -812,26 +957,31 @@
         e.preventDefault();
         const mode = sheet.querySelector('#rMode').value;
         const cur = S.get();
+        const isConsume = mode === 'CONSUME';
         const goals = cur.goals.map((g) => g.id === goalId ? { ...g, status: 'REALIZED', realizeMode: mode } : g);
-        const fixedAssets = mode === 'CAPITALIZE'
+        const fixedAssets = !isConsume
           ? [...cur.fixedAssets, { id: S.uid('fa'), name: goal.name, value: goal.saved, acquiredDate: S.jakartaTodayIso() }]
           : cur.fixedAssets;
-        const transactions = mode === 'CONSUME'
-          ? [{
-              id: S.uid('tx'),
-              date: S.jakartaTodayIso(),
-              type: 'EXPENSE',
-              amount: goal.saved,
-              categoryId: 'cat_exp_lain',
-              category: 'Realisasi Target',
-              note: `Realisasi Konsumsi: ${goal.name}`,
-              accountId: goal.storageAccountId || 'acc_bca',
-              toAccountId: null
-            }, ...cur.transactions]
-          : cur.transactions;
+        const realizeTx = {
+          id: S.uid('tx'),
+          date: S.jakartaTodayIso(),
+          type: 'GOAL_WITHDRAW',
+          amount: goal.saved,
+          categoryId: isConsume ? 'cat_exp_lain' : null,
+          category: isConsume ? 'Konsumsi Target' : 'Pembelian Target',
+          note: isConsume ? `Konsumsi Target: ${goal.name}` : `Kapitalisasi Aset: ${goal.name}`,
+          accountId: goal.storageAccountId || 'acc_bca',
+          toAccountId: null,
+          goalId,
+          ...(isConsume ? { isConsumeOutflow: true } : { isCapitalizeOutflow: true })
+        };
+        const transactions = [realizeTx, ...cur.transactions].sort((a, b) => b.date.localeCompare(a.date));
         S.save({ ...cur, isDemo: false, goals, fixedAssets, transactions });
+        queueCloud({ collection: 'transactions', id: realizeTx.id, action: 'upsert', data: realizeTx });
+        const updatedGoal = goals.find((g) => g.id === goalId);
+        if (updatedGoal) queueCloud({ collection: 'goals', id: goalId, action: 'upsert', data: updatedGoal });
         closeModal(); render();
-        showToast(mode === 'CAPITALIZE' ? 'Dipindahkan ke Aset Tetap di Neraca' : 'Dicatat sebagai pengeluaran konsumsi');
+        showToast(isConsume ? 'Dicatat sebagai Konsumsi Target (Bukan Aset)' : 'Dipindahkan ke Aset Tetap di Neraca');
       });
     });
   }
@@ -1253,17 +1403,27 @@
         </div>
       </div>
       <p class="muted small" style="margin:0">${defaultMergeHint}</p>
-      ${isV2 ? '<p class="muted small" style="margin:0">• Target yang sudah dibeli otomatis dipindahkan ke <strong>Aset Tetap</strong> di Neraca (tanpa double counting).<br/>• Tagihan STNK dipisah ke kategori <strong>Pajak Tahunan (STNK)</strong>.<br/>• Data terhapus di file lama otomatis diabaikan.</p>' : ''}
+      ${isV2 ? `
+      <div class="field" style="margin-top:4px">
+        <label for="v2GoalModeSel">Perlakuan Pembelian Target</label>
+        <select class="select" id="v2GoalModeSel">
+          <option value="CONSUME" selected>Konsumsi (Bukan Aset — tidak masuk Aset Tetap)</option>
+          <option value="CAPITALIZE">Aset Tetap (Kapitalisasi ke Neraca)</option>
+        </select>
+      </div>
+      <p class="muted small" style="margin:0">• Pencairan pinjaman (<code>ld</code>) otomatis dicatat sebagai <strong>Pencairan Pinjaman</strong> (tidak menggelembungkan Pemasukan / DSR).<br/>• Tagihan STNK dipisah ke kategori <strong>Pajak Tahunan (STNK)</strong>.<br/>• Data terhapus di file lama otomatis diabaikan.</p>` : ''}
       <div class="form-grid" style="margin-top:4px">
         <button class="btn ${cur.isDemo ? 'btn-surface' : 'btn-lime'} btn-block" id="btnConfirmImportMerge" type="button">Gabungkan / Sinkronkan</button>
         <button class="btn ${cur.isDemo ? 'btn-lime' : 'btn-danger'} btn-block" id="btnConfirmImportReplace" type="button">Ganti Semua Data</button>
       </div>
     `, (sheet) => {
+      const getV2Opts = () => ({ goalRealizeMode: sheet.querySelector('#v2GoalModeSel')?.value || 'CONSUME' });
+
       sheet.querySelector('#btnConfirmImportMerge').addEventListener('click', () => {
         try {
           const curState = S.get();
           if (isV2) {
-            applyImportedState(S.importExternalV2Backup(parsed, curState, 'merge'), info);
+            applyImportedState(S.importExternalV2Backup(parsed, curState, 'merge', getV2Opts()), info);
           } else {
             const incoming = S.migrate(parsed);
             const mergeById = (a, b) => {
@@ -1295,7 +1455,7 @@
       sheet.querySelector('#btnConfirmImportReplace').addEventListener('click', () => {
         try {
           const curState = S.get();
-          const next = isV2 ? S.importExternalV2Backup(parsed, curState, 'replace') : S.migrate(parsed);
+          const next = isV2 ? S.importExternalV2Backup(parsed, curState, 'replace', getV2Opts()) : S.migrate(parsed);
           applyImportedState(next, info);
         } catch (err) {
           showToast(err && err.message ? err.message : 'Gagal memulihkan data');
@@ -1422,6 +1582,12 @@
       return render();
     }
 
+    const chartModeEl = t.closest('[data-chart-mode]');
+    if (chartModeEl) {
+      chartMode = chartModeEl.getAttribute('data-chart-mode') === 'bars' ? 'bars' : 'ribbon';
+      return render();
+    }
+
     const donutEl = t.closest('[data-donut-class]');
     if (donutEl) {
       const k = donutEl.getAttribute('data-donut-class');
@@ -1466,18 +1632,33 @@
       return showToast(`Pengeluaran "${target.note}" dialihkan ke ${card.name}`);
     }
 
+    const editTxEl = t.closest('[data-edit-tx]');
+    if (editTxEl) {
+      const id = editTxEl.getAttribute('data-edit-tx');
+      const tx = S.get().transactions.find((x) => x.id === id);
+      if (tx) return openQuickAddModal({}, tx);
+      return;
+    }
+
     const delTxEl = t.closest('[data-del-tx]');
     if (delTxEl) {
       const id = delTxEl.getAttribute('data-del-tx');
       const cur = S.get();
       const target = cur.transactions.find((x) => x.id === id);
+      const reversed = target ? S.applyTxSideEffects(cur, target, -1) : { goals: cur.goals, debts: cur.debts };
       const dismissedPeriods = (target && target.recurringKey)
         ? [...new Set([...(cur.dismissedPeriods || []), target.recurringKey])]
         : cur.dismissedPeriods;
-      S.save({ ...cur, dismissedPeriods, transactions: cur.transactions.filter((x) => x.id !== id) });
+      S.save({
+        ...cur,
+        goals: reversed.goals,
+        debts: reversed.debts,
+        dismissedPeriods,
+        transactions: cur.transactions.filter((x) => x.id !== id)
+      });
       queueCloud({ collection: 'transactions', id, action: 'delete' });
       render();
-      return showToast(target?.recurringKey ? 'Transaksi rutin dihapus (tidak akan muncul lagi bulan ini)' : 'Transaksi dihapus');
+      return showToast(target?.recurringKey ? 'Transaksi rutin dihapus (tidak akan muncul lagi bulan ini)' : 'Transaksi dihapus & saldo disesuaikan');
     }
 
     const topupGoalEl = t.closest('[data-topup-goal]');
@@ -1636,9 +1817,10 @@
             // Preserve richer v4 local metadata that Firestore schema doesn't store
             byId.set(raw.id, {
               ...raw,
-              ...(prev.type && ['GOAL_DEPOSIT', 'GOAL_WITHDRAW', 'INVEST_TRADE', 'DEBT_PAYMENT', 'RECEIVABLE'].includes(prev.type) ? { type: prev.type, txType: prev.type } : {}),
+              ...(prev.type && ['GOAL_DEPOSIT', 'GOAL_WITHDRAW', 'INVEST_TRADE', 'DEBT_PAYMENT', 'LOAN_DISBURSEMENT', 'RECEIVABLE'].includes(prev.type) ? { type: prev.type, txType: prev.type } : {}),
               ...(prev.categoryId ? { categoryId: prev.categoryId } : {}),
               ...(prev.goalId ? { goalId: prev.goalId } : {}),
+              ...(prev.isConsumeOutflow ? { isConsumeOutflow: true } : {}),
               ...(prev.isCapitalizeOutflow ? { isCapitalizeOutflow: true } : {}),
               ...(prev.principalAmount !== undefined ? { principalAmount: prev.principalAmount } : {}),
               ...(prev.feeAmount !== undefined ? { feeAmount: prev.feeAmount } : {}),

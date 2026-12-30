@@ -99,6 +99,7 @@
     GOAL_WITHDRAW: { label: 'Tarik Tabungan', short: 'Tarik Target' },
     INVEST_TRADE: { label: 'Beli / Jual Investasi', short: 'Investasi' },
     DEBT_PAYMENT: { label: 'Bayar Utang / Cicilan', short: 'Bayar Utang' },
+    LOAN_DISBURSEMENT: { label: 'Pencairan Pinjaman / Utang', short: 'Pinjaman' },
     RECEIVABLE: { label: 'Talangan / Piutang', short: 'Piutang' }
   };
 
@@ -856,7 +857,7 @@
     if (tx.type === 'GOAL_WITHDRAW') {
       const goal = state.goals.find((g) => g.id === tx.goalId);
       const storageId = goal?.storageAccountId || tx.accountId || tx.toAccountId;
-      if (tx.isCapitalizeOutflow || !tx.toAccountId) {
+      if (tx.isCapitalizeOutflow || tx.isConsumeOutflow || !tx.toAccountId) {
         if (storageId === acc.id) return isLiab ? amt : -amt;
         return 0;
       }
@@ -875,6 +876,9 @@
       if (tx.accountId === acc.id) d += isLiab ? totalOut : -totalOut;
       if (tx.toAccountId === acc.id) d += isLiab ? -Math.round(Number(tx.principalAmount || tx.amount)) : Math.round(Number(tx.principalAmount || tx.amount));
       return d;
+    }
+    if (tx.type === 'LOAN_DISBURSEMENT' && tx.accountId === acc.id) {
+      return isLiab ? -amt : amt;
     }
     if (tx.type === 'RECEIVABLE' && tx.accountId === acc.id) {
       return tx.receivableDirection === 'COLLECT' ? (isLiab ? -amt : amt) : (isLiab ? amt : -amt);
@@ -1045,6 +1049,9 @@
     const txs = state.transactions.filter((t) => t.date.startsWith(ym));
     let goalDeposits = 0;
     let investBuys = 0;
+    let loanInflow = 0;
+    let debtPrincipalPaid = 0;
+    let goalWithdrawals = 0;
 
     for (const t of txs) {
       if (t.type === 'INCOME') {
@@ -1058,15 +1065,30 @@
         expenseByBucket[b] += t.amount;
         expenseByCat[t.category || 'Lainnya'] = (expenseByCat[t.category || 'Lainnya'] || 0) + t.amount;
       } else if (t.type === 'DEBT_PAYMENT') {
+        // Principal reduces debt balance (not double-counted as expense); only interest/fee is expense!
         const fee = Math.round(Number(t.feeAmount) || 0);
-        const princ = Math.round(Number(t.principalAmount) || 0);
-        // Count total installment outflow in Tetap for cashflow tracking
-        const totalOut = princ + fee || t.amount;
-        expense += totalOut;
-        expenseByBucket.TETAP += totalOut;
-        expenseByCat['Cicilan & Bunga'] = (expenseByCat['Cicilan & Bunga'] || 0) + totalOut;
+        const princ = Math.round(Number(t.principalAmount ?? t.amount) || 0);
+        debtPrincipalPaid += princ;
+        if (fee > 0) {
+          expense += fee;
+          expenseByBucket.TETAP += fee;
+          expenseByCat['Bunga & Biaya Admin'] = (expenseByCat['Bunga & Biaya Admin'] || 0) + fee;
+        }
+      } else if (t.type === 'LOAN_DISBURSEMENT') {
+        // Financing inflow increases cash + debt, NOT income!
+        loanInflow += t.amount;
       } else if (t.type === 'GOAL_DEPOSIT') {
         goalDeposits += t.amount;
+      } else if (t.type === 'GOAL_WITHDRAW') {
+        if (t.isConsumeOutflow) {
+          // Realized consumption target (not an asset) counts as expense
+          expense += t.amount;
+          expenseByBucket.DISKRESIONER += t.amount;
+          const lbl = t.category || 'Konsumsi Target';
+          expenseByCat[lbl] = (expenseByCat[lbl] || 0) + t.amount;
+        } else {
+          goalWithdrawals += t.amount;
+        }
       } else if (t.type === 'INVEST_TRADE' && t.tradeDirection !== 'SELL') {
         investBuys += t.amount;
       }
@@ -1078,9 +1100,29 @@
       income, expense, surplus, savingsRate,
       incomeByBucket, expenseByBucket,
       expenseByCat, incomeByCat,
-      goalDeposits, investBuys,
+      goalDeposits, goalWithdrawals, investBuys,
+      loanInflow, debtPrincipalPaid,
       txs
     };
+  }
+
+  // Safely apply (+1) or reverse (-1) side effects of a transaction on goals & debts
+  function applyTxSideEffects(baseState, tx, sign = 1) {
+    if (!tx) return { goals: baseState.goals, debts: baseState.debts };
+    let goals = baseState.goals;
+    let debts = baseState.debts;
+    const amt = Math.round(Number(tx.amount) || 0);
+    if (tx.type === 'GOAL_DEPOSIT' && tx.goalId) {
+      goals = goals.map((g) => g.id === tx.goalId ? { ...g, saved: Math.max(0, Math.round(Number(g.saved) || 0) + sign * amt) } : g);
+    } else if (tx.type === 'GOAL_WITHDRAW' && tx.goalId && !tx.isCapitalizeOutflow && !tx.isConsumeOutflow) {
+      goals = goals.map((g) => g.id === tx.goalId ? { ...g, saved: Math.max(0, Math.round(Number(g.saved) || 0) - sign * amt) } : g);
+    } else if (tx.type === 'DEBT_PAYMENT' && tx.debtId) {
+      const princ = Math.round(Number(tx.principalAmount ?? amt) || 0);
+      debts = debts.map((d) => d.id === tx.debtId ? { ...d, balance: Math.max(0, Math.round(Number(d.balance) || 0) - sign * princ) } : d);
+    } else if (tx.type === 'LOAN_DISBURSEMENT' && tx.debtId) {
+      debts = debts.map((d) => d.id === tx.debtId ? { ...d, balance: Math.max(0, Math.round(Number(d.balance) || 0) + sign * amt) } : d);
+    }
+    return { goals, debts };
   }
 
   function getLatestTxMonth() {
@@ -1241,8 +1283,9 @@
     return null;
   }
 
-  function importExternalV2Backup(parsed, currentState, mode = 'merge') {
+  function importExternalV2Backup(parsed, currentState, mode = 'merge', options = {}) {
     if (!isExternalV2Backup(parsed)) throw new Error('Format JSON v2 tidak valid');
+    const goalRealizeMode = options.goalRealizeMode === 'CAPITALIZE' ? 'CAPITALIZE' : 'CONSUME';
     const d = parsed.data;
     const delSet = new Set(Object.keys(d.del && typeof d.del === 'object' ? d.del : {}));
     const useMerge = mode === 'merge' && currentState && !currentState.isDemo;
@@ -1384,12 +1427,12 @@
         target: Math.max(0, Math.round(Number(g.tg) || saved)),
         saved,
         status: isRealized ? 'REALIZED' : 'ACTIVE',
-        realizeMode: realized ? 'CAPITALIZE' : undefined,
+        realizeMode: realized ? goalRealizeMode : undefined,
         profile: d.prof && d.prof.fam ? 'FAMILY' : 'SINGLE',
         monthsMultiplier: d.prof && d.prof.fam ? 12 : 6
       });
 
-      if (realized) {
+      if (realized && goalRealizeMode === 'CAPITALIZE') {
         const faVal = Math.max(0, Math.round(Number(realized.a) || saved));
         if (faVal > 0) {
           fixedAssetMap.set(`fa_${g.id}`, {
@@ -1469,21 +1512,24 @@
       const desc = String(t.desc || '').trim();
 
       if (t.t === 'tf' && t.fg) {
-        // Goal Realization -> Capitalize as Fixed Asset (deduct from goal's storage account without inflating expense or Net Worth)
+        // Goal Realization: either Consumption (not an asset) or Capitalize as Fixed Asset
         const goal = goalById[t.fg];
         const storageId = goal?.storageAccountId || resolveAccountId('SEABANK') || 'acc_bca';
+        const isConsume = goalRealizeMode === 'CONSUME';
         txMap.set(t.id, {
           id: t.id,
           date,
           type: 'GOAL_WITHDRAW',
           amount: amt,
-          categoryId: null,
-          category: 'Pembelian Target',
-          note: desc ? `Kapitalisasi Aset: ${desc}` : 'Kapitalisasi Target ke Aset Tetap',
+          categoryId: isConsume ? 'cat_exp_lain' : null,
+          category: isConsume ? 'Konsumsi Target' : 'Pembelian Target',
+          note: isConsume
+            ? (desc ? `Konsumsi Target: ${desc}` : 'Pembelian Target (Bukan Aset)')
+            : (desc ? `Kapitalisasi Aset: ${desc}` : 'Kapitalisasi Target ke Aset Tetap'),
           accountId: storageId,
           toAccountId: null,
           goalId: t.fg,
-          isCapitalizeOutflow: true
+          ...(isConsume ? { isConsumeOutflow: true } : { isCapitalizeOutflow: true })
         });
         return;
       }
@@ -1506,14 +1552,29 @@
         return;
       }
 
+      if (t.t === 'in' && t.ld) {
+        // Loan disbursement: increases cash account, links to existing debt (NO Income inflation!)
+        const accId = resolveAccountId(t.p) || Array.from(touchedAccIds)[0] || 'acc_bca';
+        txMap.set(t.id, {
+          id: t.id,
+          date,
+          type: 'LOAN_DISBURSEMENT',
+          amount: amt,
+          categoryId: null,
+          category: 'Pencairan Pinjaman',
+          note: desc || `Pencairan Pinjaman${debtById[t.ld] ? `: ${debtById[t.ld].name}` : ''}`,
+          accountId: accId,
+          toAccountId: null,
+          debtId: t.ld
+        });
+        return;
+      }
+
       if (t.t === 'in') {
         const accId = resolveAccountId(t.p) || Array.from(touchedAccIds)[0] || 'acc_bca';
         const catId = ensureCategory(t.c, 'INCOME', t.g);
         const catObj = categories.find((c) => c.id === catId);
-        let note = desc || catObj?.name || 'Pemasukan';
-        if (t.ld && !/\(pinjaman\)/i.test(note)) {
-          note = `${note} (Pinjaman${debtById[t.ld] ? `: ${debtById[t.ld].name}` : ''})`;
-        }
+        const note = desc || catObj?.name || 'Pemasukan';
         txMap.set(t.id, {
           id: t.id,
           date,
@@ -1667,6 +1728,7 @@
     getMandatoryMonthlyDebtDue,
     getSummaryForMonth,
     getLatestTxMonth,
+    applyTxSideEffects,
     autoGenerateRecurringForMonth,
     getUpcomingBillAlerts
   };
