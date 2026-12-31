@@ -1125,6 +1125,118 @@
     return { goals, debts };
   }
 
+  function getAvailableYears() {
+    const years = new Set([currentMonthKey().slice(0, 4)]);
+    for (const t of state.transactions) {
+      if (t && /^\d{4}-\d{2}/.test(t.date || '')) years.add(t.date.slice(0, 4));
+    }
+    return Array.from(years).sort();
+  }
+
+  function getSummaryForYear(year) {
+    const y = String(year || currentMonthKey().slice(0, 4)).slice(0, 4);
+    const months = [];
+    let income = 0;
+    let expense = 0;
+    let goalDeposits = 0;
+    let goalWithdrawals = 0;
+    let investBuys = 0;
+    let loanInflow = 0;
+    let debtPrincipalPaid = 0;
+    let txCount = 0;
+    const incomeByBucket = { AKTIF: 0, PASIF: 0 };
+    const expenseByBucket = { TETAP: 0, VARIABEL: 0, DISKRESIONER: 0 };
+    const expenseByCat = {};
+    const incomeByCat = {};
+    const txs = [];
+
+    for (let m = 1; m <= 12; m += 1) {
+      const ym = `${y}-${String(m).padStart(2, '0')}`;
+      const sm = getSummaryForMonth(ym);
+      const count = sm.txs.length;
+      income += sm.income;
+      expense += sm.expense;
+      goalDeposits += sm.goalDeposits;
+      goalWithdrawals += sm.goalWithdrawals;
+      investBuys += sm.investBuys;
+      loanInflow += sm.loanInflow;
+      debtPrincipalPaid += sm.debtPrincipalPaid;
+      txCount += count;
+      incomeByBucket.AKTIF += sm.incomeByBucket.AKTIF;
+      incomeByBucket.PASIF += sm.incomeByBucket.PASIF;
+      expenseByBucket.TETAP += sm.expenseByBucket.TETAP;
+      expenseByBucket.VARIABEL += sm.expenseByBucket.VARIABEL;
+      expenseByBucket.DISKRESIONER += sm.expenseByBucket.DISKRESIONER;
+      Object.entries(sm.expenseByCat).forEach(([k, v]) => { expenseByCat[k] = (expenseByCat[k] || 0) + v; });
+      Object.entries(sm.incomeByCat).forEach(([k, v]) => { incomeByCat[k] = (incomeByCat[k] || 0) + v; });
+      txs.push(...sm.txs);
+      months.push({
+        ym,
+        monthIdx: m - 1,
+        label: MONTHS_ID[m - 1],
+        income: sm.income,
+        expense: sm.expense,
+        surplus: sm.surplus,
+        savingsRate: sm.savingsRate,
+        incomeByBucket: sm.incomeByBucket,
+        expenseByBucket: sm.expenseByBucket,
+        goalDeposits: sm.goalDeposits,
+        goalWithdrawals: sm.goalWithdrawals,
+        investBuys: sm.investBuys,
+        loanInflow: sm.loanInflow,
+        debtPrincipalPaid: sm.debtPrincipalPaid,
+        txCount: count
+      });
+    }
+
+    const activeMonths = months.filter((m) => m.txCount > 0 || m.income > 0 || m.expense > 0);
+    const activeMonthCount = activeMonths.length;
+    const surplus = income - expense;
+    const savingsRate = income > 0 ? (surplus / income) * 100 : NaN;
+    const divisor = activeMonthCount > 0 ? activeMonthCount : 1;
+
+    const bestIncomeMonth = activeMonths.length
+      ? activeMonths.reduce((a, b) => (b.income > a.income ? b : a))
+      : null;
+    const peakExpenseMonth = activeMonths.length
+      ? activeMonths.reduce((a, b) => (b.expense > a.expense ? b : a))
+      : null;
+    const bestSurplusMonth = activeMonths.length
+      ? activeMonths.reduce((a, b) => (b.surplus > a.surplus ? b : a))
+      : null;
+    const worstSurplusMonth = activeMonths.length
+      ? activeMonths.reduce((a, b) => (b.surplus < a.surplus ? b : a))
+      : null;
+
+    return {
+      year: y,
+      months,
+      income,
+      expense,
+      surplus,
+      savingsRate,
+      incomeByBucket,
+      expenseByBucket,
+      expenseByCat,
+      incomeByCat,
+      goalDeposits,
+      goalWithdrawals,
+      investBuys,
+      loanInflow,
+      debtPrincipalPaid,
+      activeMonthCount,
+      txCount,
+      avgIncome: activeMonthCount > 0 ? Math.round(income / divisor) : 0,
+      avgExpense: activeMonthCount > 0 ? Math.round(expense / divisor) : 0,
+      avgSurplus: activeMonthCount > 0 ? Math.round(surplus / divisor) : 0,
+      bestIncomeMonth,
+      peakExpenseMonth,
+      bestSurplusMonth,
+      worstSurplusMonth,
+      txs
+    };
+  }
+
   function getLatestTxMonth() {
     if (!state.transactions.length) return null;
     return [...state.transactions].sort((a, b) => b.date.localeCompare(a.date))[0].date.slice(0, 7);
@@ -1727,6 +1839,8 @@
     getMonthlyAnnualReserve,
     getMandatoryMonthlyDebtDue,
     getSummaryForMonth,
+    getSummaryForYear,
+    getAvailableYears,
     getLatestTxMonth,
     applyTxSideEffects,
     autoGenerateRecurringForMonth,

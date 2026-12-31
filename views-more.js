@@ -145,8 +145,236 @@
     `;
   }
 
+  function renderPeriodToggle(periodMode) {
+    const mode = periodMode === 'year' ? 'year' : 'month';
+    return `
+      <div class="period-toggle" role="tablist" aria-label="Pilih periode laporan">
+        <button class="period-btn ${mode === 'month' ? 'active' : ''}" data-period-mode="month" type="button" role="tab" aria-selected="${mode === 'month'}">Bulanan</button>
+        <button class="period-btn ${mode === 'year' ? 'active' : ''}" data-period-mode="year" type="button" role="tab" aria-selected="${mode === 'year'}">Tahunan (12 Bulan)</button>
+      </div>
+    `;
+  }
+
+  function renderYearBar(year, activeMonthCount) {
+    const y = String(year || S.currentMonthKey().slice(0, 4)).slice(0, 4);
+    return `
+      <div class="month-bar">
+        <button class="icon-btn" data-year-shift="-1" aria-label="Tahun sebelumnya" type="button">${SVG.chevronLeft}</button>
+        <div class="month-pill" style="cursor:default">
+          ${SVG.calendar}
+          <span>Tahun ${S.esc(y)}</span>
+          <span class="status-pill status-netral" style="margin-left:4px;padding:2px 8px;font-size:0.7rem">${activeMonthCount}/12 bln aktif</span>
+        </div>
+        <button class="icon-btn" data-year-shift="1" aria-label="Tahun berikutnya" type="button">${SVG.chevronRight}</button>
+      </div>
+    `;
+  }
+
+  function renderYearComparisonChart(months, opts = {}) {
+    const mode = opts.mode || 'cashflow'; // 'cashflow' | 'allocation'
+    const budgetMonthly = Math.max(0, Number(opts.budgetMonthly) || 0);
+    const maxRaw = Math.max(
+      1,
+      budgetMonthly,
+      ...months.map((m) => mode === 'allocation' ? (m.expense + m.goalDeposits + m.investBuys) : Math.max(m.income, m.expense))
+    );
+    const yTicks = [maxRaw, Math.round(maxRaw / 2), 0];
+
+    return `
+      <div class="year-chart-wrap">
+        <div class="year-y-axis tabular">
+          ${yTicks.map((v) => `<span>${S.formatRpCompact(v)}</span>`).join('')}
+        </div>
+        <div class="year-bars-scroll">
+          <div class="year-bars-grid">
+            ${months.map((m) => {
+              const aVal = mode === 'allocation' ? (m.expense + m.goalDeposits + m.investBuys) : m.income;
+              const bVal = mode === 'allocation' ? budgetMonthly : m.expense;
+              const aPct = Math.max(aVal > 0 ? 4 : 0, Math.round((aVal / maxRaw) * 100));
+              const bPct = Math.max(bVal > 0 ? 4 : 0, Math.round((bVal / maxRaw) * 100));
+              const tip = mode === 'allocation'
+                ? `${m.label}: Realisasi ${S.formatRpRaw(aVal)} / Target ${S.formatRpRaw(bVal)}`
+                : `${m.label}: Masuk ${S.formatRpRaw(aVal)} | Keluar ${S.formatRpRaw(bVal)}`;
+              return `
+                <button class="year-bar-col ${m.txCount === 0 ? 'empty' : ''}" data-jump-month="${S.esc(m.ym)}" title="${S.esc(tip)}" aria-label="${S.esc(tip)}" type="button">
+                  <div class="year-bar-pair">
+                    <span class="year-bar ${mode === 'allocation' ? 'bar-violet' : 'bar-mint'}" style="height:${aPct}%"></span>
+                    <span class="year-bar ${mode === 'allocation' ? 'bar-amber' : 'bar-coral'}" style="height:${bPct}%"></span>
+                  </div>
+                  <span class="year-bar-lbl">${S.esc(m.label)}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="row-gap small muted" style="margin-top:8px">
+        <span><span class="kpi-dot" style="background:var(${mode === 'allocation' ? '--pop-violet' : '--pop-mint'})"></span> ${mode === 'allocation' ? 'Realisasi (Belanja + Tabungan/Inv)' : 'Arus Masuk'}</span>
+        <span><span class="kpi-dot" style="background:var(${mode === 'allocation' ? '--pop-amber' : '--pop-coral'})"></span> ${mode === 'allocation' ? 'Target Anggaran / bln' : 'Arus Keluar'}</span>
+        <span style="margin-left:auto">Ketuk bulan untuk buka detail</span>
+      </div>
+    `;
+  }
+
+  function renderYearlyAllocation(selectedYear) {
+    const st = S.get();
+    const cfg = st.budgetConfig;
+    const yr = S.getSummaryForYear(selectedYear);
+    const annualReserveMonthly = S.getMonthlyAnnualReserve();
+    const annualBillsTotal = annualReserveMonthly * 12;
+
+    const groupsMeta = [
+      { key: 'TETAP', label: 'Kebutuhan Tetap', color: 'var(--pop-violet)' },
+      { key: 'VARIABEL', label: 'Kebutuhan Variabel', color: 'var(--pop-amber)' },
+      { key: 'DISKRESIONER', label: 'Diskresioner / Gaya Hidup', color: 'var(--pop-coral)' },
+      { key: 'TABUNGAN', label: 'Tabungan & Investasi', color: 'var(--pop-mint)' },
+      { key: 'CADANGAN', label: 'Dana Cadangan', color: 'var(--accent)' }
+    ];
+
+    const annualBasisIncome = cfg.basis === 'FIXED_TARGET'
+      ? Math.round((Number(cfg.fixedTargetIncome) || 0) * 12)
+      : yr.income;
+    const monthlyBasisRef = cfg.basis === 'FIXED_TARGET'
+      ? Math.round(Number(cfg.fixedTargetIncome) || 0)
+      : yr.avgIncome;
+
+    const yearlyBudgetFor = (key) => {
+      const val = Number(cfg.allocations[key]) || 0;
+      return cfg.unit === 'RP' ? Math.round(val * 12) : Math.round((annualBasisIncome * val) / 100);
+    };
+    const totalMonthlyTarget = groupsMeta.reduce((s, g) => s + Math.round(yearlyBudgetFor(g.key) / 12), 0);
+
+    const yearlyActuals = {
+      TETAP: yr.expenseByBucket.TETAP + annualBillsTotal,
+      VARIABEL: yr.expenseByBucket.VARIABEL,
+      DISKRESIONER: yr.expenseByBucket.DISKRESIONER,
+      TABUNGAN: yr.goalDeposits + yr.investBuys,
+      CADANGAN: 0
+    };
+
+    return `
+      ${renderPeriodToggle('year')}
+      ${renderYearBar(yr.year, yr.activeMonthCount)}
+
+      <section class="grid-4">
+        <div class="card">
+          <div class="muted small">Total Pendapatan</div>
+          <div class="kpi-value tabular text-mint">${S.formatRpCompact(yr.income)}</div>
+          <div class="small muted tabular">Rata2 ${yr.activeMonthCount ? S.formatRpCompact(yr.avgIncome) + '/bln' : '—'}</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Total Pengeluaran</div>
+          <div class="kpi-value tabular text-coral">${S.formatRpCompact(yr.expense)}</div>
+          <div class="small muted tabular">Rata2 ${yr.activeMonthCount ? S.formatRpCompact(yr.avgExpense) + '/bln' : '—'}</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Setor Target &amp; Inv.</div>
+          <div class="kpi-value tabular text-violet">${S.formatRpCompact(yearlyActuals.TABUNGAN)}</div>
+          <div class="small muted tabular">Rata2 ${yr.activeMonthCount ? S.formatRpCompact(Math.round(yearlyActuals.TABUNGAN / yr.activeMonthCount)) + '/bln' : '—'}</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Surplus Bersih</div>
+          <div class="kpi-value tabular ${yr.surplus >= 0 ? 'text-mint' : 'text-coral'}">${S.formatRpCompact(yr.surplus)}</div>
+          <div class="small muted tabular">${Number.isFinite(yr.savingsRate) ? S.formatPct(yr.savingsRate) + ' dari pemasukan' : '— (N/A)'}</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row-between" style="margin-bottom:10px">
+          <div>
+            <h2 class="section-title" style="margin:0">Realisasi vs Target Tahunan (${S.esc(yr.year)})</h2>
+            <div class="muted small">Basis: ${cfg.basis === 'FIXED_TARGET' ? 'Target Pendapatan Tetap × 12' : 'Total Pendapatan Aktual Setahun'} (${S.formatRp(annualBasisIncome)})</div>
+          </div>
+          <span class="status-pill status-netral tabular">Target/bln: ${S.formatRpCompact(monthlyBasisRef)}</span>
+        </div>
+        <div class="list" style="gap:10px">
+          ${groupsMeta.map((g) => {
+            const b = yearlyBudgetFor(g.key);
+            const a = yearlyActuals[g.key];
+            const ratio = b > 0 ? (a / b) * 100 : (a > 0 ? 100 : 0);
+            const fillCls = ratio > 100 ? 'coral' : (ratio >= 80 ? 'amber' : '');
+            const badge = b === 0
+              ? '<span class="status-pill status-netral">— (N/A)</span>'
+              : (ratio > 100
+                  ? '<span class="status-pill status-kritis">Overbudget</span>'
+                  : (ratio >= 80 ? '<span class="status-pill status-waspada">≥ 80%</span>' : '<span class="status-pill status-sehat">Aman</span>'));
+            return `
+              <div>
+                <div class="row-between">
+                  <strong><span class="kpi-dot" style="background:${g.color}"></span> ${S.esc(g.label)}</strong>
+                  ${badge}
+                </div>
+                <div class="progress-track"><div class="progress-fill ${fillCls}" style="width:${Math.min(100, ratio).toFixed(1)}%"></div></div>
+                <div class="row-between small muted tabular" style="margin-top:4px">
+                  <span>Realisasi: <strong>${S.formatRp(a)}</strong></span>
+                  <span>Anggaran: <strong>${S.formatRp(b)}</strong> (${b > 0 ? S.formatPct(ratio) : '—'})</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="section-title" style="margin:0 0 10px">Grafik Alokasi Antar Bulan</h2>
+        ${renderYearComparisonChart(yr.months, { mode: 'allocation', budgetMonthly: totalMonthlyTarget })}
+      </section>
+
+      <section class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <h2 class="section-title" style="margin:0">Matriks Perbandingan 12 Bulan</h2>
+          <span class="muted small">Ketuk baris untuk detail bulanan</span>
+        </div>
+        <div class="table-scroll">
+          <table class="ledger-table year-table">
+            <thead>
+              <tr>
+                <th>Bulan</th>
+                <th class="num">Pendapatan</th>
+                <th class="num">Tetap</th>
+                <th class="num">Variabel</th>
+                <th class="num">Diskresioner</th>
+                <th class="num">Tabung/Inv</th>
+                <th class="num">Sisa</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${yr.months.map((m) => {
+                const savingAlloc = m.goalDeposits + m.investBuys;
+                const rem = m.income - (m.expense + savingAlloc);
+                return `
+                  <tr class="clickable-row ${m.txCount === 0 ? 'muted-row' : ''}" data-jump-month="${S.esc(m.ym)}">
+                    <td><strong>${S.esc(m.label)}</strong></td>
+                    <td class="num tabular text-mint">${S.formatRpCompact(m.income)}</td>
+                    <td class="num tabular">${S.formatRpCompact(m.expenseByBucket.TETAP)}</td>
+                    <td class="num tabular">${S.formatRpCompact(m.expenseByBucket.VARIABEL)}</td>
+                    <td class="num tabular">${S.formatRpCompact(m.expenseByBucket.DISKRESIONER)}</td>
+                    <td class="num tabular text-violet">${S.formatRpCompact(savingAlloc)}</td>
+                    <td class="num tabular ${m.txCount === 0 ? 'muted' : (rem >= 0 ? 'text-mint' : 'text-coral')}"><strong>${S.formatRpCompact(rem)}</strong></td>
+                  </tr>
+                `;
+              }).join('')}
+              <tr class="total-row">
+                <td><strong>TOTAL</strong></td>
+                <td class="num tabular text-mint"><strong>${S.formatRpCompact(yr.income)}</strong></td>
+                <td class="num tabular"><strong>${S.formatRpCompact(yr.expenseByBucket.TETAP)}</strong></td>
+                <td class="num tabular"><strong>${S.formatRpCompact(yr.expenseByBucket.VARIABEL)}</strong></td>
+                <td class="num tabular"><strong>${S.formatRpCompact(yr.expenseByBucket.DISKRESIONER)}</strong></td>
+                <td class="num tabular text-violet"><strong>${S.formatRpCompact(yearlyActuals.TABUNGAN)}</strong></td>
+                <td class="num tabular ${(yr.income - yr.expense - yearlyActuals.TABUNGAN) >= 0 ? 'text-mint' : 'text-coral'}"><strong>${S.formatRpCompact(yr.income - yr.expense - yearlyActuals.TABUNGAN)}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
   function renderAllocation(ctx) {
-    const { selectedMonth } = ctx;
+    const { selectedMonth, selectedYear, periodMode = 'month' } = ctx;
+    if (periodMode === 'year') {
+      return renderYearlyAllocation(selectedYear || selectedMonth.slice(0, 4));
+    }
     const st = S.get();
     const cfg = st.budgetConfig;
     const sm = S.getSummaryForMonth(selectedMonth);
@@ -184,6 +412,7 @@
     const safeDailySpend = varBudget > 0 ? Math.round(varRemaining / remainingDays) : NaN;
 
     return `
+      ${renderPeriodToggle('month')}
       ${renderMonthBar(selectedMonth)}
 
       <section class="card card-hero">
@@ -262,8 +491,202 @@
     `;
   }
 
+  function buildExpenseCatByBucket(txs) {
+    const catByBucket = { TETAP: [], VARIABEL: [], DISKRESIONER: [] };
+    const push = (b, label, val) => {
+      if (!val || val <= 0) return;
+      const existing = catByBucket[b].find((x) => x.label === label);
+      if (existing) existing.amount += val;
+      else catByBucket[b].push({ label, amount: val });
+    };
+    txs.forEach((t) => {
+      if (t.type === 'EXPENSE') {
+        const b = ['TETAP', 'VARIABEL', 'DISKRESIONER'].includes(S.getCategoryBucket(t)) ? S.getCategoryBucket(t) : 'DISKRESIONER';
+        push(b, t.category || 'Lainnya', t.amount);
+      } else if (t.type === 'DEBT_PAYMENT') {
+        const fee = Math.round(Number(t.feeAmount) || 0);
+        if (fee > 0) push('TETAP', 'Bunga & Biaya Admin', fee);
+      } else if (t.type === 'GOAL_WITHDRAW' && t.isConsumeOutflow) {
+        push('DISKRESIONER', t.category || 'Konsumsi Target', t.amount);
+      }
+    });
+    return catByBucket;
+  }
+
+  function renderYearlyCashFlow(selectedYear) {
+    const yr = S.getSummaryForYear(selectedYear);
+    const incKeys = ['AKTIF', 'PASIF'];
+    const incPcts = S.largestRemainderPercents(incKeys.map((k) => yr.incomeByBucket[k]), yr.income > 0 ? 100 : 0);
+    const expBuckets = [
+      { key: 'TETAP', label: 'Kebutuhan Tetap' },
+      { key: 'VARIABEL', label: 'Kebutuhan Variabel' },
+      { key: 'DISKRESIONER', label: 'Diskresioner / Gaya Hidup' }
+    ];
+    const expBucketPcts = S.largestRemainderPercents(expBuckets.map((b) => yr.expenseByBucket[b.key]), yr.expense > 0 ? 100 : 0);
+    const catByBucket = buildExpenseCatByBucket(yr.txs);
+
+    return `
+      ${renderPeriodToggle('year')}
+      ${renderYearBar(yr.year, yr.activeMonthCount)}
+
+      <section class="grid-3">
+        <div class="card">
+          <div class="muted small">Total Arus Masuk</div>
+          <div class="kpi-value tabular text-mint">${S.formatRp(yr.income)}</div>
+          <div class="small muted tabular">Rata2 ${yr.activeMonthCount ? S.formatRpCompact(yr.avgIncome) + '/bln' : '—'}</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Total Arus Keluar</div>
+          <div class="kpi-value tabular text-coral">${S.formatRp(yr.expense)}</div>
+          <div class="small muted tabular">Rata2 ${yr.activeMonthCount ? S.formatRpCompact(yr.avgExpense) + '/bln' : '—'}</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Arus Bersih Tahunan</div>
+          <div class="kpi-value tabular ${yr.surplus >= 0 ? 'text-mint' : 'text-coral'}">${S.formatRp(yr.surplus)}</div>
+          <div class="small muted tabular">${Number.isFinite(yr.savingsRate) ? 'Rasio Tabungan ' + S.formatPct(yr.savingsRate) : '— (N/A)'}</div>
+        </div>
+      </section>
+
+      ${yr.activeMonthCount > 0 ? `
+      <section class="highlight-strip">
+        <div class="card highlight-card">
+          <span class="small muted">Pemasukan Tertinggi</span>
+          <strong>${S.esc(yr.bestIncomeMonth.label)} ${S.esc(yr.year)}</strong>
+          <span class="tabular text-mint">${S.formatRpCompact(yr.bestIncomeMonth.income)}</span>
+        </div>
+        <div class="card highlight-card">
+          <span class="small muted">Pengeluaran Tertinggi</span>
+          <strong>${S.esc(yr.peakExpenseMonth.label)} ${S.esc(yr.year)}</strong>
+          <span class="tabular text-coral">${S.formatRpCompact(yr.peakExpenseMonth.expense)}</span>
+        </div>
+        <div class="card highlight-card">
+          <span class="small muted">Surplus Terbaik</span>
+          <strong>${S.esc(yr.bestSurplusMonth.label)} ${S.esc(yr.year)}</strong>
+          <span class="tabular ${yr.bestSurplusMonth.surplus >= 0 ? 'text-mint' : 'text-coral'}">${S.formatRpCompact(yr.bestSurplusMonth.surplus)}</span>
+        </div>
+        <div class="card highlight-card">
+          <span class="small muted">Bulan Terberat</span>
+          <strong>${S.esc(yr.worstSurplusMonth.label)} ${S.esc(yr.year)}</strong>
+          <span class="tabular ${yr.worstSurplusMonth.surplus >= 0 ? 'text-mint' : 'text-coral'}">${S.formatRpCompact(yr.worstSurplusMonth.surplus)}</span>
+        </div>
+      </section>` : ''}
+
+      <section class="card">
+        <h2 class="section-title" style="margin:0 0 10px">Perbandingan Arus Kas 12 Bulan</h2>
+        ${renderYearComparisonChart(yr.months, { mode: 'cashflow' })}
+      </section>
+
+      <section class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <h2 class="section-title" style="margin:0">Rekap Antar Bulan (Jan–Des ${S.esc(yr.year)})</h2>
+          <span class="muted small">Ketuk bulan untuk buka detail</span>
+        </div>
+        <div class="table-scroll">
+          <table class="ledger-table year-table">
+            <thead>
+              <tr>
+                <th>Bulan</th>
+                <th class="num">Masuk</th>
+                <th class="num">Keluar</th>
+                <th class="num">Surplus</th>
+                <th class="num">Rasio</th>
+                <th class="num">Pinjaman</th>
+                <th class="num">Bayar Pokok</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${yr.months.map((m) => `
+                <tr class="clickable-row ${m.txCount === 0 ? 'muted-row' : ''}" data-jump-month="${S.esc(m.ym)}">
+                  <td><strong>${S.esc(m.label)}</strong></td>
+                  <td class="num tabular text-mint">${S.formatRpCompact(m.income)}</td>
+                  <td class="num tabular text-coral">${S.formatRpCompact(m.expense)}</td>
+                  <td class="num tabular ${m.txCount === 0 ? 'muted' : (m.surplus >= 0 ? 'text-mint' : 'text-coral')}"><strong>${S.formatRpCompact(m.surplus)}</strong></td>
+                  <td class="num tabular muted">${Number.isFinite(m.savingsRate) ? S.formatPct(m.savingsRate) : '—'}</td>
+                  <td class="num tabular text-violet">${m.loanInflow > 0 ? S.formatRpCompact(m.loanInflow) : '—'}</td>
+                  <td class="num tabular">${m.debtPrincipalPaid > 0 ? S.formatRpCompact(m.debtPrincipalPaid) : '—'}</td>
+                </tr>
+              `).join('')}
+              <tr class="total-row">
+                <td><strong>TOTAL</strong></td>
+                <td class="num tabular text-mint"><strong>${S.formatRpCompact(yr.income)}</strong></td>
+                <td class="num tabular text-coral"><strong>${S.formatRpCompact(yr.expense)}</strong></td>
+                <td class="num tabular ${yr.surplus >= 0 ? 'text-mint' : 'text-coral'}"><strong>${S.formatRpCompact(yr.surplus)}</strong></td>
+                <td class="num tabular"><strong>${Number.isFinite(yr.savingsRate) ? S.formatPct(yr.savingsRate) : '—'}</strong></td>
+                <td class="num tabular text-violet"><strong>${S.formatRpCompact(yr.loanInflow)}</strong></td>
+                <td class="num tabular"><strong>${S.formatRpCompact(yr.debtPrincipalPaid)}</strong></td>
+              </tr>
+              <tr class="avg-row">
+                <td><em>Rata2/${yr.activeMonthCount || 0}b</em></td>
+                <td class="num tabular">${yr.activeMonthCount ? S.formatRpCompact(yr.avgIncome) : '—'}</td>
+                <td class="num tabular">${yr.activeMonthCount ? S.formatRpCompact(yr.avgExpense) : '—'}</td>
+                <td class="num tabular">${yr.activeMonthCount ? S.formatRpCompact(yr.avgSurplus) : '—'}</td>
+                <td class="num tabular">—</td>
+                <td class="num tabular">${yr.activeMonthCount && yr.loanInflow ? S.formatRpCompact(Math.round(yr.loanInflow / yr.activeMonthCount)) : '—'}</td>
+                <td class="num tabular">${yr.activeMonthCount && yr.debtPrincipalPaid ? S.formatRpCompact(Math.round(yr.debtPrincipalPaid / yr.activeMonthCount)) : '—'}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="section-title" style="margin:0 0 10px">Rincian Pemasukan Tahunan (100,0%)</h2>
+        <div class="list">
+          ${incKeys.map((k, idx) => `
+            <div class="row-between">
+              <strong>${k === 'AKTIF' ? 'Pendapatan Aktif' : 'Pendapatan Pasif'}</strong>
+              <span class="tabular text-mint">${S.formatRp(yr.incomeByBucket[k])} <span class="muted">(${yr.income > 0 ? S.formatPct(incPcts[idx]) : '— (N/A)'})</span></span>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:12px">
+        <div class="row-between">
+          <h2 class="section-title" style="margin:0">Rincian Pengeluaran Tahunan (Jumlah % Sub = Induk)</h2>
+          <span class="status-pill status-netral tabular">${yr.expense > 0 ? 'Total 100,0%' : '— (N/A)'}</span>
+        </div>
+        ${expBuckets.map((b, bi) => {
+          const parentAmt = yr.expenseByBucket[b.key];
+          const parentPct = expBucketPcts[bi];
+          const subs = catByBucket[b.key].sort((x, y) => y.amount - x.amount);
+          const subPcts = S.largestRemainderPercents(subs.map((x) => x.amount), parentPct);
+          return `
+            <div>
+              <div class="row-between">
+                <strong>${S.esc(b.label)}</strong>
+                <span class="tabular"><strong>${S.formatRp(parentAmt)}</strong> <span class="muted">(${yr.expense > 0 ? S.formatPct(parentPct) : '—'})</span></span>
+              </div>
+              <div class="progress-track"><div class="progress-fill lavender" style="width:${Math.min(100, parentPct).toFixed(1)}%"></div></div>
+              ${subs.map((sub, si) => `
+                <div class="sub-row">
+                  <span>${S.esc(sub.label)}</span>
+                  <span class="tabular muted">${S.formatRp(sub.amount)} (${S.formatPct(subPcts[si])})</span>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }).join('')}
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:8px">
+        <div class="row-between">
+          <h2 class="section-title" style="margin:0">Arus Pendanaan &amp; Alokasi Tahunan (Non-Laba/Rugi)</h2>
+          <span class="status-pill status-netral">Tidak Double Count</span>
+        </div>
+        <div class="sub-row"><span>Pencairan Pinjaman (menambah Kas &amp; Utang)</span><strong class="tabular text-violet">${S.formatRp(yr.loanInflow)}</strong></div>
+        <div class="sub-row"><span>Pembayaran Pokok Utang (mengurangi Kas &amp; Utang)</span><strong class="tabular">${S.formatRp(yr.debtPrincipalPaid)}</strong></div>
+        <div class="sub-row"><span>Alokasi / Setor Target Tabungan</span><strong class="tabular text-amber">${S.formatRp(yr.goalDeposits)}</strong></div>
+        <div class="sub-row"><span>Pembelian / Beli Aset Investasi</span><strong class="tabular">${S.formatRp(yr.investBuys)}</strong></div>
+      </section>
+    `;
+  }
+
   function renderCashFlow(ctx) {
-    const { selectedMonth } = ctx;
+    const { selectedMonth, selectedYear, periodMode = 'month' } = ctx;
+    if (periodMode === 'year') {
+      return renderYearlyCashFlow(selectedYear || selectedMonth.slice(0, 4));
+    }
     const sm = S.getSummaryForMonth(selectedMonth);
 
     // Largest-remainder rounding for Income (Aktif vs Pasif)
@@ -277,19 +700,10 @@
       { key: 'DISKRESIONER', label: 'Diskresioner / Gaya Hidup' }
     ];
     const expBucketPcts = S.largestRemainderPercents(expBuckets.map((b) => sm.expenseByBucket[b.key]), sm.expense > 0 ? 100 : 0);
-
-    const catByBucket = { TETAP: [], VARIABEL: [], DISKRESIONER: [] };
-    sm.txs.forEach((t) => {
-      if (t.type !== 'EXPENSE' && t.type !== 'DEBT_PAYMENT') return;
-      const b = ['TETAP', 'VARIABEL', 'DISKRESIONER'].includes(S.getCategoryBucket(t)) ? S.getCategoryBucket(t) : 'DISKRESIONER';
-      const label = t.type === 'DEBT_PAYMENT' ? 'Cicilan & Bunga' : (t.category || 'Lainnya');
-      const existing = catByBucket[b].find((x) => x.label === label);
-      const val = t.type === 'DEBT_PAYMENT' ? (Number(t.principalAmount || 0) + Number(t.feeAmount || 0) || t.amount) : t.amount;
-      if (existing) existing.amount += val;
-      else catByBucket[b].push({ label, amount: val });
-    });
+    const catByBucket = buildExpenseCatByBucket(sm.txs);
 
     return `
+      ${renderPeriodToggle('month')}
       ${renderMonthBar(selectedMonth)}
       ${renderEmptyMonthBanner(selectedMonth, sm.txs.length)}
 
@@ -412,8 +826,75 @@
     `;
   }
 
+  function renderYearlyRatios(selectedYear) {
+    const yr = S.getSummaryForYear(selectedYear);
+    const mandatoryDebtMonthly = S.getMandatoryMonthlyDebtDue();
+    const deficitMonths = yr.months.filter((m) => m.txCount > 0 && m.surplus < 0).length;
+    const avgDsr = yr.avgIncome > 0 ? (mandatoryDebtMonthly / yr.avgIncome) * 100 : NaN;
+
+    return `
+      ${renderPeriodToggle('year')}
+      ${renderYearBar(yr.year, yr.activeMonthCount)}
+
+      <section class="grid-4">
+        <div class="card">
+          <div class="muted small">Rasio Tabungan Tahunan</div>
+          <div class="kpi-value tabular ${!Number.isFinite(yr.savingsRate) ? '' : (yr.savingsRate >= 20 ? 'text-mint' : (yr.savingsRate >= 0 ? 'text-amber' : 'text-coral'))}">${Number.isFinite(yr.savingsRate) ? S.formatPct(yr.savingsRate) : '— (N/A)'}</div>
+          <div class="small muted">Target ≥ 20%</div>
+        </div>
+        <div class="card">
+          <div class="muted small">DSR Rata-Rata / bln</div>
+          <div class="kpi-value tabular ${!Number.isFinite(avgDsr) ? '' : (avgDsr <= 30 ? 'text-mint' : (avgDsr <= 40 ? 'text-amber' : 'text-coral'))}">${Number.isFinite(avgDsr) ? S.formatPct(avgDsr) : '— (N/A)'}</div>
+          <div class="small muted">Cicilan wajib ${S.formatRpCompact(mandatoryDebtMonthly)}/bln</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Bulan Defisit</div>
+          <div class="kpi-value tabular ${deficitMonths === 0 ? 'text-mint' : 'text-coral'}">${deficitMonths} / ${yr.activeMonthCount}</div>
+          <div class="small muted">Dari bulan aktif</div>
+        </div>
+        <div class="card">
+          <div class="muted small">Surplus Bersih Setahun</div>
+          <div class="kpi-value tabular ${yr.surplus >= 0 ? 'text-mint' : 'text-coral'}">${S.formatRpCompact(yr.surplus)}</div>
+          <div class="small muted">Rata2 ${yr.activeMonthCount ? S.formatRpCompact(yr.avgSurplus) + '/bln' : '—'}</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="section-title" style="margin:0 0 10px">Tren Rasio Tabungan Antar Bulan</h2>
+        <div class="list" style="gap:8px">
+          ${yr.months.map((m) => {
+            const sr = m.savingsRate;
+            const dsr = m.income > 0 ? (mandatoryDebtMonthly / m.income) * 100 : NaN;
+            const status = !Number.isFinite(sr)
+              ? '<span class="status-pill status-netral">N/A</span>'
+              : (sr >= 20 ? '<span class="status-pill status-sehat">Sehat</span>' : (sr >= 0 ? '<span class="status-pill status-waspada">Waspada</span>' : '<span class="status-pill status-kritis">Defisit</span>'));
+            const barWidth = Number.isFinite(sr) ? Math.min(100, Math.abs(sr)) : 0;
+            const barColor = !Number.isFinite(sr) ? 'transparent' : (sr >= 20 ? 'var(--pop-mint)' : (sr >= 0 ? 'var(--pop-amber)' : 'var(--pop-coral)'));
+            return `
+              <button class="rate-bar-row ${m.txCount === 0 ? 'empty' : ''}" data-jump-month="${S.esc(m.ym)}" type="button">
+                <span class="rate-month"><strong>${S.esc(m.label)}</strong></span>
+                <div class="rate-track-wrap">
+                  <div class="progress-track" style="margin:0;height:8px"><div class="progress-fill" style="width:${barWidth.toFixed(1)}%;background:${barColor}"></div></div>
+                  <div class="small muted tabular" style="display:flex;justify-content:space-between;margin-top:3px">
+                    <span>Tabungan: ${Number.isFinite(sr) ? S.formatPct(sr) : '—'}</span>
+                    <span>DSR: ${Number.isFinite(dsr) ? S.formatPct(dsr) : '—'}</span>
+                    <span>${S.formatRpCompact(m.surplus)}</span>
+                  </div>
+                </div>
+                ${status}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    `;
+  }
+
   function renderRatios(ctx) {
-    const { selectedMonth } = ctx;
+    const { selectedMonth, selectedYear, periodMode = 'month' } = ctx;
+    if (periodMode === 'year') {
+      return renderYearlyRatios(selectedYear || selectedMonth.slice(0, 4));
+    }
     const nw = S.getNetWorthData();
     const sm = S.getSummaryForMonth(selectedMonth);
     const avgExpense = (() => {
@@ -474,6 +955,7 @@
     const labelMap = { sehat: 'Sehat', waspada: 'Waspada', kritis: 'Kritis', netral: 'N/A' };
 
     return `
+      ${renderPeriodToggle('month')}
       ${renderMonthBar(selectedMonth)}
       <div class="grid-2">
         ${cards.map((c) => `

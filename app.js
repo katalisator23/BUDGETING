@@ -13,7 +13,7 @@
     accounts: 'Rekening & Saldo',
     savings: 'Tabungan & Pos',
     portfolio: 'Portofolio Investasi',
-    allocation: 'Alokasi Bulanan',
+    allocation: 'Alokasi',
     recurring: 'Rutin & Tahunan',
     cashflow: 'Arus Kas',
     balance: 'Neraca',
@@ -23,6 +23,8 @@
 
   let currentView = 'analytics';
   let selectedMonth = S.currentMonthKey();
+  let selectedYear = S.currentMonthKey().slice(0, 4);
+  let periodMode = 'month';
   let selectedChartMonth = S.currentMonthKey();
   let txFilterType = 'ALL';
   let txSearch = '';
@@ -172,7 +174,13 @@
   function render() {
     applyTheme();
     const titleEl = document.getElementById('pageTitle');
-    if (titleEl) titleEl.textContent = VIEW_TITLES[currentView] || 'NeracaKu';
+    if (titleEl) {
+      let ttl = VIEW_TITLES[currentView] || 'NeracaKu';
+      if (['allocation', 'cashflow', 'ratios'].includes(currentView)) {
+        ttl = `${ttl} ${periodMode === 'year' ? 'Tahunan' : 'Bulanan'}`;
+      }
+      titleEl.textContent = ttl;
+    }
     document.querySelectorAll('[data-nav]').forEach((el) => {
       el.classList.toggle('active', el.getAttribute('data-nav') === currentView);
     });
@@ -181,6 +189,8 @@
 
     const ctx = {
       selectedMonth,
+      selectedYear,
+      periodMode,
       selectedChartMonth,
       chartMode,
       txFilterType,
@@ -1257,7 +1267,7 @@
         <button class="menu-tile" data-menu-nav="accounts" type="button">${SVG.wallet}<span>Rekening &amp; Saldo</span></button>
         <button class="menu-tile" data-menu-nav="savings" type="button">${SVG.target}<span>Tabungan &amp; Pos</span></button>
         <button class="menu-tile" data-menu-nav="portfolio" type="button">${SVG.pie}<span>Portofolio</span></button>
-        <button class="menu-tile" data-menu-nav="allocation" type="button">${SVG.budget}<span>Alokasi Bulanan</span></button>
+        <button class="menu-tile" data-menu-nav="allocation" type="button">${SVG.budget}<span>Alokasi</span></button>
         <button class="menu-tile" data-menu-nav="recurring" type="button">${SVG.repeat}<span>Rutin &amp; Tahunan</span></button>
         <button class="menu-tile" data-menu-nav="cashflow" type="button">${SVG.trend}<span>Arus Kas</span></button>
         <button class="menu-tile" data-menu-nav="balance" type="button">${SVG.scale}<span>Neraca</span></button>
@@ -1561,9 +1571,28 @@
       }
     }
 
+    const periodEl = t.closest('[data-period-mode]');
+    if (periodEl) {
+      periodMode = periodEl.getAttribute('data-period-mode') === 'year' ? 'year' : 'month';
+      if (periodMode === 'year') selectedYear = selectedMonth.slice(0, 4);
+      return render();
+    }
+
+    const yearShiftEl = t.closest('[data-year-shift]');
+    if (yearShiftEl) {
+      const nextY = Number(selectedYear || selectedMonth.slice(0, 4)) + Number(yearShiftEl.getAttribute('data-year-shift'));
+      if (nextY >= 2000 && nextY <= 2100) {
+        selectedYear = String(nextY);
+        selectedMonth = `${selectedYear}-${selectedMonth.slice(5, 7)}`;
+        selectedChartMonth = selectedMonth;
+      }
+      return render();
+    }
+
     const shiftEl = t.closest('[data-month-shift]');
     if (shiftEl) {
       selectedMonth = S.shiftMonth(selectedMonth, Number(shiftEl.getAttribute('data-month-shift')));
+      selectedYear = selectedMonth.slice(0, 4);
       selectedChartMonth = selectedMonth;
       S.autoGenerateRecurringForMonth(selectedMonth);
       return render();
@@ -1572,7 +1601,9 @@
     const jumpEl = t.closest('[data-jump-month]');
     if (jumpEl) {
       selectedMonth = jumpEl.getAttribute('data-jump-month');
+      selectedYear = selectedMonth.slice(0, 4);
       selectedChartMonth = selectedMonth;
+      periodMode = 'month';
       return render();
     }
 

@@ -1500,6 +1500,206 @@ html, body {
 .goal-seg-amber { background: var(--pop-amber); color: #181100; }
 .goal-seg-mint { background: var(--pop-mint); color: #021C11; }
 
+/* Period Toggle (Bulanan | Tahunan) */
+.period-toggle {
+  display: inline-flex;
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px;
+  gap: 4px;
+}
+
+.period-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 8px 16px;
+  min-height: 36px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.period-btn.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Highlight strip for Yearly Cash Flow */
+.highlight-strip {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.highlight-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 12-Month Yearly Comparison Bar Chart */
+.year-chart-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  min-height: 170px;
+}
+
+.year-y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: var(--text-dim);
+  padding-bottom: 22px;
+  text-align: right;
+  min-width: 44px;
+  flex-shrink: 0;
+}
+
+.year-bars-scroll {
+  flex: 1;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.year-bars-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(28px, 1fr));
+  gap: 4px;
+  height: 100%;
+  min-height: 170px;
+  align-items: end;
+}
+
+.year-bar-col {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 6px 2px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 100%;
+  min-height: 165px;
+  cursor: pointer;
+  color: var(--text);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.year-bar-col:hover,
+.year-bar-col:focus-visible {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  outline: none;
+}
+
+.year-bar-col.empty {
+  opacity: 0.45;
+}
+
+.year-bar-pair {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  min-height: 120px;
+}
+
+.year-bar {
+  width: 9px;
+  border-radius: 99px 99px 3px 3px;
+  transition: height 0.25s ease;
+}
+
+.bar-mint { background: var(--pop-mint); }
+.bar-coral { background: var(--pop-coral); }
+.bar-violet { background: var(--pop-violet); }
+.bar-amber { background: var(--pop-amber); }
+
+.year-bar-lbl {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+/* Yearly Matrix Table */
+.year-table th, .year-table td {
+  white-space: nowrap;
+  padding: 9px 10px;
+}
+
+.clickable-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.clickable-row:hover {
+  background: var(--surface-2);
+}
+
+.muted-row {
+  opacity: 0.55;
+}
+
+.total-row td {
+  border-top: 2px solid var(--border-strong);
+  background: var(--surface-2);
+}
+
+.avg-row td {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+/* Yearly Savings Rate Bar Rows */
+.rate-bar-row {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+  min-height: 52px;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.rate-bar-row:hover {
+  border-color: var(--border-strong);
+}
+
+.rate-bar-row.empty {
+  opacity: 0.5;
+}
+
+.rate-month {
+  font-size: 0.82rem;
+}
+
+.rate-track-wrap {
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .highlight-strip { grid-template-columns: repeat(4, 1fr); }
+}
+
 /* Edit + Delete Icon Buttons */
 .tx-action-btn {
   min-width: 38px;

@@ -1,13 +1,13 @@
-const CACHE_NAME = 'neracaku-pwa-v6';
+const CACHE_NAME = 'neracaku-pwa-v7';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6',
-  './firebase-sync.js?v=6',
-  './state.js?v=6',
-  './views-core.js?v=6',
-  './views-more.js?v=6',
-  './app.js?v=6',
+  './styles.css?v=7',
+  './firebase-sync.js?v=7',
+  './state.js?v=7',
+  './views-core.js?v=7',
+  './views-more.js?v=7',
+  './app.js?v=7',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
